@@ -1,0 +1,187 @@
+#include "World.h"
+#include <cstring>
+
+namespace planet {
+namespace {
+constexpr int index(int x,int y,int z,int mask,int stride) {
+    return (x & mask) + stride*((y & mask) + stride*(z & mask));
+}
+struct Address {
+    int chunk, page, voxel;
+    Address(int x,int y,int z)
+        : chunk(index(x >> 5,y >> 5,z >> 5,Grid-1,Grid)),
+          page(index(x >> 3,y >> 3,z >> 3,3,4)), voxel(index(x,y,z,7,8)) {}
+};
+bool inside(int x,int y,int z) {
+    return ((uint32_t(x)+Half) | (uint32_t(y)+Half) | (uint32_t(z)+Half)) < Side;
+}
+} // namespace
+
+World::Node World::readGroup(int x,int y,int z) const {
+    if (!inside(x,y,z)) return {Air,0};
+    Address a(x+Half,y+Half,z+Half);
+    uint32_t c=chunks[a.chunk];
+    if(c<Link) return {c,0};
+    uint32_t b=pages[c-Link].ref[a.page];
+    if(b<Link) return {b,0};
+    if(b>=Packed) return {sample(b,a.voxel),0};
+    return {bricks[b-Link].cell[a.voxel],(b-Link)*512+a.voxel};
+}
+Material World::at(int x,int y,int z) const {
+    return Material(readGroup(x,y,z).material&127);
+}
+
+void Changes::compact() {
+    if(words.size()<4096) std::sort(words.begin(),words.end());
+    else {
+        // Wind can dirty a word many times in one frame. Three stable radix
+        // passes group the addresses without sorting individual cell changes.
+        scratch.resize(words.size());
+        for(unsigned shift:{0u,11u,22u}) {
+            uint32_t cursor[2048]{},start=0;
+            for(auto k:words) ++cursor[(k>>shift)&2047];
+            for(auto& c:cursor) { auto n=c; c=start; start+=n; }
+            for(auto k:words) scratch[cursor[(k>>shift)&2047]++]=k;
+            words.swap(scratch);
+        }
+    }
+    words.erase(std::unique(words.begin(),words.end()),words.end());
+}
+
+uint32_t World::word(uint32_t k) const {
+    if(k<Changes::PageBit) return chunks[k];
+    if(k<Changes::BrickBit) return pages[(k-Changes::PageBit)/64].ref[k%64];
+    uint32_t value;
+    if(k>=Changes::TileBit) {
+        std::memcpy(&value,reinterpret_cast<const uint8_t*>(tiles.data())+size_t(k-Changes::TileBit)*4,4);
+        return value;
+    }
+    if(k>=Changes::FineBit) return fineLinks[k-Changes::FineBit];
+    std::memcpy(&value,&bricks[(k-Changes::BrickBit)/128].cell[(k%128)*4],4);
+    return value;
+}
+
+bool World::set(int x,int y,int z, Material m,Changes* dirty,bool temporary) {
+    if (m >= Count || !inside(x,y,z)) return false;
+    auto node=readGroup(x,y,z);
+    if(node.material>=Split || node.material==m) return false;
+    auto index=writable(x,y,z,dirty,temporary);
+    bricks[index/512].cell[index%512]=m;
+    if(dirty) dirty->words.push_back(Changes::BrickBit+index/4);
+    return true;
+}
+uint32_t World::writable(int x,int y,int z,Changes* dirty,bool temporary) {
+    Address a(x+Half,y+Half,z+Half);
+    auto& c = chunks[a.chunk];
+    if (c < Link) {
+        pages.emplace_back().ref.fill(c);
+        c = Link + uint32_t(pages.size()-1);
+        if(dirty) dirty->words.push_back(a.chunk);
+    }
+    auto& b = pages[c-Link].ref[a.page];
+    if (b < Link || b>=Packed) {
+        const uint32_t pageWord=(c-Link)*64+a.page;
+        uint32_t slot;
+        if(freeBricks.empty()) {
+            slot=uint32_t(bricks.size());
+            bricks.emplace_back();
+        } else {
+            slot=freeBricks.back();
+            freeBricks.pop_back();
+            // The GPU already owns this slot, so a tail upload won't cover it.
+            if(dirty) for(unsigned i=0;i<128;++i)
+                dirty->words.push_back(Changes::BrickBit+slot*128+i);
+        }
+        if(temporary) poses.push_back({pageWord,b});
+        unpack(b,bricks[slot]);
+        b=Link+slot;
+        if(dirty) dirty->words.push_back(Changes::PageBit+pageWord);
+    }
+    return (b-Link)*512+a.voxel;
+}
+
+// Called between the rest pose and the next wind step. Digging and water
+// may have touched the same brick since it was expanded. Retain all such edits.
+void World::releasePoses(Changes& dirty) {
+    for(auto [key,original]:poses) {
+        auto& ref=pages[key/64].ref[key%64];
+        Brick rest;
+        unpack(original,rest);
+        if(bricks[ref-Link].cell!=rest.cell) continue;
+        freeBricks.push_back(ref-Link);
+        ref=original;
+        dirty.words.push_back(Changes::PageBit+key);
+    }
+    poses.clear();
+}
+
+float World::floorRadius(Vec n,Material* surface) const {
+    // Sample the live grid including edits. Skip empty chunks and bricks without
+    // stepping past the nearest boundary on any axis.
+    for (float r=Limit*GroupDensity; r>=(Sea+MinLand-24)*GroupDensity;) {
+        Vec p=n*r;
+        int x=cell(p.x)+Half,y=cell(p.y)+Half,z=cell(p.z)+Half;
+        Address a(x,y,z);
+        auto value=chunks[a.chunk];
+        int mask=31;
+        if(value>=Link) {
+            value=pages[value-Link].ref[a.page];
+            mask=7;
+            if(value>=Link) {
+                value=sample(value,a.voxel)&127;
+                mask=0;
+            }
+        }
+        if(ground(Material(value))) {
+            if(surface) *surface=Material(value);
+            return r*GroupSize+SurfaceClearance;
+        }
+        if(!mask) { r-=.5f; continue; }
+        auto crossAt=[mask](int c,float d) {
+            if(std::abs(d)<1.e-7f) return -1.f;
+            return float((c & ~mask)+(d<0 ? mask+1 : 0)-Half)/d;
+        };
+        float boundary=std::max({crossAt(x,n.x),crossAt(y,n.y),crossAt(z,n.z)});
+        r-=std::max(.5f,std::floor((r-boundary)*2)*.5f);
+    }
+    if(surface) *surface=Air;
+    return Sea;
+}
+uint64_t World::bytes() const {
+    return (chunks.size()+atlas.size()+fineLinks.size())*sizeof(uint32_t)+tiles.size()*sizeof(FineTile)+pages.size()*sizeof(Page)+bricks.size()*sizeof(Brick);
+}
+
+uint64_t World::fingerprint() const {
+    uint64_t h = (uint64_t(GeneratorVersion) << 32) | seed;
+    auto add = [&h](const auto& data) {
+        for (auto v : std::as_bytes(std::span(data))) {
+            h = (h ^ uint8_t(v)) * 1099511628211ULL;
+        }
+    };
+    add(chunks); add(pages); add(atlas); add(bricks); add(fineLinks); add(tiles);
+    return h;
+}
+
+std::vector<Interest> interests(std::span<const Vec> positions, int range) {
+    if (positions.size()>8 || range<0 || range>=Grid) throw std::invalid_argument("Invalid interest region");
+    std::vector<uint8_t> bits(Grid*Grid*Grid,0);
+    std::vector<uint32_t> active;
+    unsigned client=0;
+    for (auto p : positions) {
+        auto toChunk=[](float v) { return cell((v*GroupDensity+Half)/ChunkSide); };
+        const int cx=toChunk(p.x),cy=toChunk(p.y),cz=toChunk(p.z);
+        for (int z=std::max(0,cz-range); z<=std::min(Grid-1,cz+range); ++z)
+        for (int y=std::max(0,cy-range); y<=std::min(Grid-1,cy+range); ++y)
+        for (int x=std::max(0,cx-range); x<=std::min(Grid-1,cx+range); ++x) {
+            uint32_t id=uint32_t(x+Grid*(y+Grid*z));
+            if (!bits[id]) active.push_back(id);
+            bits[id] |= uint8_t(1u << client);
+        }
+        ++client;
+    }
+    std::vector<Interest> result;
+    result.reserve(active.size());
+    for (auto id : active) result.push_back({id,bits[id]});
+    return result;
+}
+} // namespace planet

@@ -1,0 +1,159 @@
+#pragma once
+
+#include "PlanetMath.h"
+#include <array>
+#include <span>
+#include <vector>
+
+namespace planet {
+// A 5^3 group is a node of the sparse hierarchy, not the unit of simulation.
+constexpr int GroupDensity=2;
+constexpr float GroupSize=1.f/GroupDensity, SurfaceClearance=.65f*GroupSize;
+constexpr int Side = 4096*GroupDensity, Half = Side / 2, ChunkSide = 32, Grid = Side / ChunkSide;
+constexpr float Sea = 1536.f, MinLand = -78.f, MaxLand = 152.f, Limit = Sea+280.f;
+static_assert(Limit*GroupDensity < Half && (Side & (Side-1)) == 0);
+inline int groupIndex(float world) { return cell(world*GroupDensity); }
+inline Vec groupCentre(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*GroupSize; }
+constexpr int Sub=5, Density=GroupDensity*Sub, FineHalf=Half*Sub;
+constexpr float VoxelSize=1.f/Density;
+constexpr int SeaCells=int(Sea*Density);
+constexpr float DetailDistance=150.f;
+static_assert(Density==10 && FineHalf==20480);
+inline int voxel(float world) { return cell(world*Density); }
+inline Vec centreOf(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*VoxelSize; }
+// Floor division including negative grid coordinates.
+inline int parent(int i) { return (i+FineHalf)/Sub-Half; }
+constexpr uint32_t DefaultSeed = 3407;
+constexpr uint32_t GeneratorVersion = 4;
+enum Material : uint8_t {
+    Air, Rock, Earth, Sand, Turf, Meadow, Alpine, Snow, Lagoon=8, SeaBlue=16, Ocean=31,
+    Bark, Birch, Pine, Leaf, Lime, Gold, Amber, Scarlet,
+    Grass, LightGrass, Stem, Daisy, Sun, Iris, Rose, Poppy, Stone,
+    Dune, Ochre, Humus, Podzol, Moss, Steppe, Silt, Straw, Fern, Sage, Count
+};
+inline bool water(Material m) { return m >= Lagoon && m <= Ocean; }
+inline bool ground(Material m) { return (m > Air && m <= Ocean) || (m>=Stone && m<=Silt); }
+inline bool solid(Material m) { return ground(m) || (m >= Bark && m <= Scarlet); }
+inline bool fixture(Material m) { return solid(m) && !water(m); }
+inline bool herb(Material m) { return (m>=Grass && m<=Poppy) || (m>=Straw && m<=Sage); }
+constexpr bool grassland(Material m) {
+    return (m>=Turf && m<=Alpine) || (m>=Ochre && m<=Silt);
+}
+
+// Coordinates and successful sample bits preserve ownership when neighbouring
+// blades overlap. The original plant remains the rest shape of the spring.
+struct Blade {
+    int16_t x,y,z;
+    uint16_t mask;
+    Material material;
+    Vec base() const { return groupCentre(x,y,z); }
+    struct Path {
+        Vec base,up,bend;
+        Vec point(float t) const { return base+(up+bend*(.35f+.24f*t))*t; }
+    };
+    Path path() const {
+        Vec p=base(),n=unit(p);
+        auto h=key(x,y,z,739);
+        Vec v{uniform(h)-.5f,uniform(hash(h))-.5f,uniform(hash(h+1))-.5f};
+        return {p,n,(v-n*dot(n,v))*.62f};
+    }
+};
+static_assert(sizeof(Blade)==10);
+struct Flower {
+    int16_t x,y,z;
+    uint16_t count;
+    uint32_t start;
+};
+struct FlowerCell { int8_t x,y,z; Material m; };
+constexpr float RootHeight=.75f*GroupSize, StemStep=.68f*GroupSize;
+
+// One key names a packed 32-bit word. New blocks also need the words
+// containing the original uniform material, even if they were not edited.
+struct Changes {
+    static constexpr uint32_t PageBit=1u<<30, BrickBit=2u<<30, FineBit=3u<<30, TileBit=FineBit+(1u<<29);
+    std::vector<uint32_t> words;
+    void compact();
+private:
+    std::vector<uint32_t> scratch;
+};
+
+// A reference below 256 represents an entire uniform region.
+// Otherwise subtract 256 for a page (32^3) or editable brick (8^3).
+// Static brick references carry a palette mode and an offset in 32-bit words.
+constexpr uint32_t Link = 256;
+constexpr uint32_t Packed=1u<<31, OffsetMask=(1u<<29)-1;
+struct Page { std::array<uint32_t,64> ref; };
+struct Brick { std::array<uint8_t,512> cell; };
+static_assert(sizeof(Brick) == 512 && sizeof(Page) == 256);
+
+uint32_t encodeBrick(const Brick& b,uint64_t used,std::vector<uint32_t>& out);
+struct Storage {
+    std::vector<uint32_t> atlas;
+    std::vector<Page> pages;
+    std::vector<Brick> bricks;
+};
+constexpr uint8_t Split=128;
+struct alignas(4) FineTile {
+    std::array<uint8_t,125> cell;
+    uint8_t original,solidCount,waterCount;
+};
+static_assert(sizeof(FineTile)==128 && Count<Split);
+using Shape=std::array<uint32_t,4>;
+using ShapeTable=std::array<Shape,8*64>;
+const ShapeTable& shapes();
+
+struct World : Storage {
+    uint32_t seed{};
+    uint32_t staticCount{};
+    struct Temporary { uint32_t pageWord,original; };
+    std::vector<Temporary> poses;
+    std::vector<uint32_t> freeBricks;
+    std::vector<uint32_t> chunks = std::vector<uint32_t>(Grid*Grid*Grid, Air);
+    std::vector<Blade> blades;
+    std::vector<uint32_t> firstBlade;
+    std::vector<Flower> flowers;
+    std::vector<FlowerCell> flowerCells;
+    uint32_t treeCount{}, flowerCount{};
+
+    // Only touched groups require explicit storage. The original material
+    // remains available for shaping intact neighbours after a cut.
+    std::vector<uint32_t> fineLinks;
+    std::vector<FineTile> tiles;
+    Material fineAt(int x,int y,int z) const;
+    Material fineAt(Vec p) const { return fineAt(voxel(p.x),voxel(p.y),voxel(p.z)); }
+    bool setFine(int x,int y,int z,Material m,Changes* dirty=nullptr);
+    bool divided(int x,int y,int z) const { return readGroup(x,y,z).material>=Split; }
+    void eraseHerbs(int x,int y,int z,Changes& dirty);
+
+    // Base groups serve climate generation, plant placement and distant LOD.
+    Material at(int x, int y, int z) const;
+    Material at(Vec p) const { return at(groupIndex(p.x),groupIndex(p.y),groupIndex(p.z)); }
+    Material sample(uint32_t ref,unsigned index) const;
+    void unpack(uint32_t ref,Brick& out) const;
+    void compress(unsigned workers);
+    bool set(int x, int y, int z, Material m, Changes* dirty=nullptr,bool temporary=false);
+    void releasePoses(Changes& dirty);
+    uint32_t word(uint32_t key) const;
+    float floorRadius(Vec normal,Material* surface=nullptr) const;
+    uint64_t bytes() const;
+    uint64_t fingerprint() const;
+private:
+    struct Node { uint32_t material,address; };
+    Node readGroup(int x,int y,int z) const;
+    Material original(int x,int y,int z) const;
+    const Shape& shapeAt(int x,int y,int z,Material m) const;
+    uint32_t writable(int x,int y,int z,Changes* dirty,bool temporary);
+};
+
+// Each bit in the result selects one client. Geometry is shared for overlapping regions.
+struct Interest { uint32_t chunk; uint8_t players; };
+std::vector<Interest> interests(std::span<const Vec> positions, int range);
+struct GenerationStats {
+    double terrainMs{}, mergeMs{}, treesMs{}, grassMs{}, packingMs{};
+};
+World generate(uint32_t seed,unsigned workers=0,GenerationStats* stats=nullptr);
+void scatterTrees(World& world,unsigned workers);
+void growPlants(World& world,unsigned workers);
+float noise(Vec p, uint32_t seed);
+float elevation(Vec projected, uint32_t seed);
+} // namespace planet

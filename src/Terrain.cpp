@@ -1,0 +1,183 @@
+#include "Climate.h"
+
+#include "Parallel.h"
+#include <bit>
+#include <chrono>
+
+namespace planet {
+namespace {
+struct Field {
+    float distance,temperature,moisture,exposure,valley;
+};
+Field blend(Field a,Field b,float t) {
+    return {mix(a.distance,b.distance,t),mix(a.temperature,b.temperature,t),
+            mix(a.moisture,b.moisture,t),mix(a.exposure,b.exposure,t),mix(a.valley,b.valley,t)};
+}
+struct Lattice {
+    Field f[5][5][5];
+    uint32_t sample(Vec start,uint32_t seed,bool reuseLeft,float h) {
+        static_assert(GroupDensity==2);
+        float low=1e5f,high=-1e5f;
+        // Keep the climate lattice at its original 8 world units. The new
+        // half-unit surface and sea are sampled at every fine cell centre.
+        for(int z=0;z<=4;z+=2) for(int y=0;y<=4;y+=2) {
+            if(reuseLeft) f[z][y][0]=f[z][y][4];
+            for(int x=0;x<=4;x+=2) {
+                if(x || !reuseLeft) {
+                    Vec p=start+Vec{float(x*8),float(y*8),float(z*8)}*GroupSize;
+                    float r=length(p);
+                    auto c=climate(p*(Sea/r),seed);
+                    f[z][y][x]={r-Sea-c.height,c.temperature,c.moisture,c.exposure,c.valley};
+                }
+                low=std::min(low,f[z][y][x].distance);
+                high=std::max(high,f[z][y][x].distance);
+            }
+        }
+        if(high< -4) return Rock;
+        if(low>0 && h>28*GroupSize) return Air;
+        if(low>0 && h< -30*GroupSize) return Ocean;
+        for(int z=0;z<=4;z+=2) for(int y=0;y<=4;y+=2) for(int x:{1,3})
+            f[z][y][x]=blend(f[z][y][x-1],f[z][y][x+1],.5f);
+        for(int z=0;z<=4;z+=2) for(int y:{1,3}) for(int x=0;x<=4;x++)
+            f[z][y][x]=blend(f[z][y-1][x],f[z][y+1][x],.5f);
+        for(int z:{1,3}) for(int y=0;y<=4;y++) for(int x=0;x<=4;x++)
+            f[z][y][x]=blend(f[z-1][y][x],f[z+1][y][x],.5f);
+        return Link;
+    }
+};
+
+Material terrain(Field f,float level) {
+    float depth=-f.distance;
+    float height=level+depth;
+    if(depth<0) {
+        if(level>.36f) return Air;
+        // Deep water is uniform. Store the seafloor depth only in the top
+        // skin used by the distant shader, not in every submerged brick.
+        if(level< -2*GroupSize) return Ocean;
+        return Material(Lagoon+std::clamp(int(-height),0,23));
+    }
+    if(depth>4) return Rock;
+    auto soil=surfaceMaterial(height,f.temperature,f.moisture,f.exposure,f.valley);
+    if(depth<=1.85f || soil==Sand || soil==Dune || soil==Stone) return soil;
+    return soil==Snow && height>60 ? Stone : Earth;
+}
+
+uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start) {
+    float low=1e5f,high=-1e5f;
+    for(int z=k;z<=k+1;z++) for(int y=j;y<=j+1;y++) for(int x=i;x<=i+1;x++) {
+        const float d=lat.f[z][y][x].distance;
+        low=std::min(low,d);
+        high=std::max(high,d);
+    }
+    // Trilinear interpolation cannot overshoot the corner extrema.
+    if(high < -4) return Rock;
+    const Vec centre=start+Vec{4,4,4}*GroupSize;
+    const float h=length(centre)-Sea;
+    if(low>0 && h>8*GroupSize) return Air;
+    if(low>0 && h< -9*GroupSize) return Ocean;
+
+    Brick b;
+    uint64_t used=0;
+    for(int z=0;z<8;++z) {
+        const float w=(z+.5f)*.125f;
+        auto edge=[&](int a,int t) { return blend(lat.f[k][t][a],lat.f[k+1][t][a],w); };
+        const Field f00=edge(i,j), f10=edge(i+1,j), f01=edge(i,j+1), f11=edge(i+1,j+1);
+        for(int y=0;y<8;++y) {
+            float v=(y+.5f)*.125f;
+            Field left=blend(f00,f01,v), right=blend(f10,f11,v);
+            float py=start.y+(y+.5f)*GroupSize, pz=start.z+(z+.5f)*GroupSize;
+            for(int x=0;x<8;++x) {
+                Field f=blend(left,right,(x+.5f)*.125f);
+                float px=start.x+(x+.5f)*GroupSize;
+                Material m=terrain(f,std::sqrt(px*px+py*py+pz*pz)-Sea);
+                b.cell[x+8*y+64*z]=m;
+                used|=uint64_t(1)<<m;
+            }
+        }
+    }
+    if(std::has_single_bit(used)) return std::countr_zero(used);
+    // Closed rock and water cannot receive vegetation. Pack them at source
+    // instead of retaining a full-resolution copy until all plants are placed.
+    constexpr auto plantMask=[] {
+        uint64_t mask=1ull<<Air;
+        for(int i=1;i<Count;++i) if(grassland(Material(i))) mask|=1ull<<i;
+        return mask;
+    }();
+    if(!(used&plantMask)) return encodeBrick(b,used,out.atlas);
+    out.bricks.push_back(b);
+    return Link + uint32_t(out.bricks.size()-1);
+}
+
+uint32_t bakeChunk(Storage& out,Vec start,uint32_t seed,Lattice& lat,bool& adjacent) {
+    float h=length(start+Vec{16,16,16}*GroupSize)-Sea;
+    if(h>MaxLand+28*GroupSize || h<MinLand-28*GroupSize-4) {
+        adjacent=false;
+        return h>0 ? Air : Rock;
+    }
+    auto homogeneous=lat.sample(start,seed,adjacent,h);
+    adjacent=true;
+    if(homogeneous<Link) return homogeneous;
+    Page page;
+    uint32_t all=255,any=0;
+    for(int k=0;k<4;k++) for(int j=0;j<4;j++) for(int i=0;i<4;i++) {
+        uint32_t b=bakeBrick(out,lat,i,j,k,start+Vec{float(i*8),float(j*8),float(k*8)}*GroupSize);
+        page.ref[i+4*j+16*k]=b;
+        all&=b; any|=b;
+    }
+    if(all==any) return all;
+    out.pages.push_back(page);
+    return Link+uint32_t(out.pages.size()-1);
+}
+} // namespace
+
+World generate(uint32_t seed,unsigned workers,GenerationStats* stats) {
+    using Clock=std::chrono::steady_clock;
+    auto start=Clock::now();
+    World world;
+    world.seed=seed;
+    std::array<Storage,Grid> slices;
+    parallelFor(Grid,workers,[&](int z) {
+        Lattice lat;
+        for(int y=0;y<Grid;y++) {
+            bool adjacent=false;
+            for(int x=0;x<Grid;x++) {
+                const Vec origin{float(x*32-Half),float(y*32-Half),float(z*32-Half)};
+                world.chunks[x+Grid*(y+Grid*z)]=bakeChunk(slices[z],origin*GroupSize,seed,lat,adjacent);
+            }
+        }
+    });
+    auto packed=Clock::now();
+    // Canonical z order keeps every link identical regardless of worker scheduling.
+    size_t nb=0,np=0,na=0;
+    for(auto& s:slices) { nb+=s.bricks.size(); np+=s.pages.size(); na+=s.atlas.size(); }
+    if(na>size_t(OffsetMask)+1) throw std::runtime_error("Packed terrain exceeds 2 GiB");
+    world.atlas.reserve(na);
+    world.pages.reserve(np+90000);
+    world.bricks.reserve(nb+3300000);
+    for(int z=0;z<Grid;++z) {
+        Storage& s=slices[z];
+        for(auto& p:s.pages) for(auto& v:p.ref) {
+            if(v>=Packed) v+=uint32_t(world.atlas.size());
+            else if(v>=Link) v+=uint32_t(world.bricks.size());
+        }
+        world.atlas.insert(world.atlas.end(),s.atlas.begin(),s.atlas.end());
+        for(int i=z*Grid*Grid;i<(z+1)*Grid*Grid;++i)
+            if(world.chunks[i]>=Link) world.chunks[i]+=uint32_t(world.pages.size());
+        world.pages.insert(world.pages.end(),s.pages.begin(),s.pages.end());
+        world.bricks.insert(world.bricks.end(),s.bricks.begin(),s.bricks.end());
+        s={};
+    }
+    auto merged=Clock::now();
+    scatterTrees(world,workers);
+    auto trees=Clock::now();
+    growPlants(world,workers);
+    auto plants=Clock::now();
+    world.compress(workers);
+    if(stats) {
+        using Ms=std::chrono::duration<double,std::milli>;
+        *stats={Ms(packed-start).count(),Ms(merged-packed).count(),
+                Ms(trees-merged).count(),Ms(plants-trees).count(),Ms(Clock::now()-plants).count()};
+    }
+    return world;
+}
+} // namespace planet

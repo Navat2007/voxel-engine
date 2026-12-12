@@ -1,0 +1,247 @@
+#include "Camera.h"
+#include <bit>
+#include <chrono>
+#include <cstdio>
+#include <stdexcept>
+using namespace planet;
+
+#define CHECK(x) do { if(!(x)) throw std::runtime_error(#x); } while(false)
+
+static void storage() {
+    World w;
+    CHECK(w.at(0,0,0)==Air);
+    for (int i : {-Half,-1024,-33,-32,-31,-9,-8,-1,0,7,8,31,32,1023,Half-1}) {
+        CHECK(w.set(i,i,i,Gold));
+        CHECK(w.at(i,i,i)==Gold && w.at(i,i+1,i)==Air);
+        CHECK(!w.set(i,i,i,Gold));
+    }
+    CHECK(!w.set(Half,0,0,Rock) && !w.set(-Half-1,0,0,Rock));
+    CHECK(w.at(-Half,-Half,-Half)==Gold && w.at(Half-1,Half-1,Half-1)==Gold);
+    w.chunks.front()=Rock;
+    CHECK(w.set(-Half,-Half,-Half,Air));
+    CHECK(w.at(1-Half,-Half,-Half)==Rock && w.at(9-Half,-Half,-Half)==Rock);
+}
+static void packing() {
+    World w;
+    CHECK(groupIndex(-.01f)==-1 && groupIndex(.49f)==0 && groupIndex(.5f)==1);
+    constexpr unsigned colors[]={2,4,8,19};
+    for(int b=0;b<4;++b) for(int i=0;i<512;++i)
+        w.set(b*8+i%8,i/8%8,i/64,Material(i%colors[b]));
+    w.compress(1);
+    CHECK(w.staticCount==4 && w.bricks.empty());
+    auto& page=w.pages.front();
+    for(int b=0;b<4;++b) {
+        auto ref=page.ref[b];
+        CHECK(ref>=Packed && int((ref>>29)&3)==b);
+        Brick copy;
+        w.unpack(ref,copy);
+        for(int i=0;i<512;++i) {
+            Material expected=Material(i%colors[b]);
+            CHECK(w.at(groupCentre(b*8+i%8,i/8%8,i/64))==expected);
+            CHECK(copy.cell[i]==expected);
+        }
+    }
+    Changes dirty;
+    for(int i=0;i<8;++i)
+        CHECK(w.set(i%2,i/2%2,i/4,Material(Grass+i),&dirty));
+    CHECK(w.bricks.size()==1 && w.at(2,0,0)==Air && w.at(3,0,0)==Rock);
+    for(int i=0;i<8;++i) CHECK(w.at(i%2,i/2%2,i/4)==Grass+i);
+    CHECK(dirty.words.front()==Changes::PageBit && w.word(Changes::PageBit)==Link);
+    CHECK((w.word(Changes::BrickBit)&0xffff)==(Grass | (LightGrass<<8)));
+    auto original=page.ref[1];
+    CHECK(w.set(8,0,0,Grass,&dirty,true));
+    CHECK(w.set(8,0,0,Air,&dirty));
+    w.releasePoses(dirty);
+    CHECK(page.ref[1]==original && w.freeBricks.size()==1);
+    dirty.words.clear();
+    CHECK(w.set(16,0,0,Grass,&dirty,true));
+    CHECK(w.bricks.size()==2 && w.freeBricks.empty());
+    CHECK(w.set(16,0,0,Air,&dirty) && w.set(17,0,0,Ocean,&dirty));
+    w.releasePoses(dirty);
+    CHECK(w.at(17,0,0)==Ocean && w.freeBricks.empty());
+    dirty.compact();
+    CHECK(dirty.words.size()==129 && dirty.words.back()==Changes::BrickBit+255);
+    Random rng{543};
+    for(int i=0;i<20000;++i) dirty.words.push_back(rng.next()>.5f ? uint32_t(i%900) : UINT32_MAX-i);
+    auto sorted=dirty.words;
+    std::sort(sorted.begin(),sorted.end());
+    sorted.erase(std::unique(sorted.begin(),sorted.end()),sorted.end());
+    dirty.compact();
+    CHECK(sorted==dirty.words);
+    std::puts("packing: 1/2/4/8 bit round trips, fine edits, reuse, dirty words OK");
+}
+static void coop() {
+    std::array<Vec,8> players{};
+    for(int n=2;n<=8;n++) {
+        auto a=interests(std::span(players).first(n),2);
+        CHECK(a.size()==125);
+        for(auto c:a) CHECK(c.players==(1<<n)-1);
+    }
+    for(int i=0;i<8;i++) players[i].x=float(-896+i*256);
+    CHECK(interests(players,2).size()==8*125);
+    players[0]={-Half*GroupSize,-Half*GroupSize,-Half*GroupSize};
+    CHECK(interests(std::span(players).first(1),1).size()==8);
+    players[0]={-1,0,0}; players[1]={0,0,0};
+    auto a=interests(std::span(players).first(2),1);
+    CHECK(a.size()==36);
+    int both=0;
+    for(auto c:a) both+=c.players==3;
+    CHECK(both==18);
+    auto invalid=std::array<Vec,9>{};
+    bool rejected=false;
+    try { (void)interests(invalid,1); } catch(const std::invalid_argument&) { rejected=true; }
+    CHECK(rejected);
+    std::printf("interest: 2..8 clients, shared=125 split=1000, partial intersection=18 OK\n");
+}
+static void climateBands() {
+    CHECK(surfaceMaterial(22,.74f,-.5f,.2f,0)==Dune);
+    CHECK(surfaceMaterial(22,.74f,.5f,.2f,0)==Humus);
+    CHECK(surfaceMaterial(22,.20f,.5f,.2f,0)==Podzol);
+    CHECK(surfaceMaterial(22,-.2f,.5f,.2f,0)==Snow);
+    CHECK(surfaceMaterial(3,.7f,.5f,.2f,.7f)==Silt);
+    CHECK(surfaceMaterial(114,.15f,.5f,.9f,0)==Snow);
+    for(auto seed:{0u,DefaultSeed,82319u,UINT32_MAX}) {
+        Random points{51};
+        unsigned cold=0,hot=0,land=0,sea=0;
+        std::array<unsigned,BiomeCount> types{};
+        for(int i=0;i<20000;++i) {
+            Vec n=unit(points.ball());
+            auto c=climate(n*Sea,seed);
+            CHECK(c.height>=MinLand && c.height<=MaxLand);
+            if(c.height<0) { ++sea; continue; }
+            ++land;
+            auto soil=surfaceMaterial(c.height,c.temperature,c.moisture,c.exposure,c.valley);
+            ++types[size_t(biome(soil))];
+            if(std::abs(n.y)>.9f) { CHECK(soil!=Dune && soil!=Humus); ++cold; }
+            if(std::abs(n.y)<.2f && c.height<25) { CHECK(soil!=Snow); ++hot; }
+        }
+        CHECK(land>0 && sea>0 && cold>0 && hot>0);
+        CHECK(types[size_t(Biome::Desert)] && types[size_t(Biome::Rainforest)]);
+        std::printf("climate seed=%u: land=%u sea=%u polar=%u equatorial=%u\n",seed,land,sea,cold,hot);
+    }
+}
+static void survey(const World& w) {
+    std::array<unsigned,BiomeCount> count{};
+    Random points{917};
+    for(int i=0;i<14000;++i) {
+        Vec n=unit(points.ball());
+        Material surface;
+        float height=w.floorRadius(n,&surface);
+        CHECK(surface!=Air);
+        ++count[size_t(biome(surface))];
+        if(i<2000) {
+            float r=Limit;
+            while(r>Sea+MinLand-24 && !ground(w.at(n*r))) r-=.5f*GroupSize;
+            CHECK(height==r+SurfaceClearance && w.at(n*r)==surface);
+        }
+    }
+    std::printf("surface samples:");
+    for(size_t i=0;i<count.size();++i) {
+        std::printf(" %s=%u",Biomes[i].id,count[i]);
+        CHECK(count[i]>0);
+    }
+    std::puts("");
+}
+static uint64_t testPlanet(unsigned workers) {
+    using namespace std::chrono;
+    auto start=steady_clock::now();
+    GenerationStats stats;
+    auto w=generate(DefaultSeed,workers,&stats);
+    double ms=duration<double,std::milli>(steady_clock::now()-start).count();
+    auto hash=w.fingerprint();
+    std::printf("workers=%u %.1f ms %.2f MiB, %zu pages, %zu bricks, %u trees %u flowers, hash=%016llx\n",
+        workers,ms,w.bytes()/1048576.,w.pages.size(),size_t(w.staticCount),w.treeCount,w.flowerCount,
+        static_cast<unsigned long long>(hash));
+    std::printf("terrain=%.1f merge=%.1f trees=%.1f grass=%.1f packing=%.1f ms\n",
+        stats.terrainMs,stats.mergeMs,stats.treesMs,stats.grassMs,stats.packingMs);
+    CHECK(w.at(0,0,0)==Rock && w.at(Half-64,Half-64,Half-64)==Air);
+    CHECK(w.treeCount>100 && w.flowerCount>100);
+    CHECK(w.bytes()<uint64_t(Side)*Side*Side/8);
+    for (auto v:w.chunks) CHECK(v<Count || (v>=Link && v-Link<w.pages.size()));
+    std::array<size_t,Count> histogram{};
+    size_t mixed=0,words=0;
+    for(const auto& p:w.pages) for(auto v:p.ref) {
+        if(v<Link) { CHECK(v<Count); ++histogram[v]; continue; }
+        CHECK(v>=Packed);
+        unsigned bits=1u<<((v>>29)&3);
+        size_t length=bits*16+(bits==8 ? 0 : bits==4 ? 4 : 1);
+        CHECK((v&OffsetMask)+length<=w.atlas.size());
+        words+=length;
+        if(++mixed%128==0) {
+            Brick b;
+            w.unpack(v,b);
+            for(auto m:b.cell) { CHECK(m<Count); ++histogram[m]; }
+        }
+    }
+    CHECK(w.bricks.empty() && mixed==w.staticCount && words==w.atlas.size());
+    for (Material m : {Ocean,Lagoon,Sand,Snow,Turf,Bark,Leaf,Grass,Daisy}) CHECK(histogram[m]>0);
+    survey(w);
+    Random rng{529};
+    for(int i=0;i<1000;++i) {
+        Vec n=unit(rng.ball());
+        for(float r=Sea+MinLand-12;r<=Sea-1;r+=.5f) CHECK(ground(w.at(n*r)));
+        CHECK(w.at(n*Limit)==Air);
+    }
+    Camera cam(w);
+    CHECK(cam.altitude()==EyeHeight && !cam.moving());
+    Frame spawn=cam.frame(w);
+    Material soil;
+    float r=w.floorRadius(unit(spawn.eye),&soil);
+    CHECK(grassland(soil) && w.at(spawn.eye)==Air);
+    CHECK(std::abs(length(spawn.eye)-r-EyeHeight)<.01f);
+    CHECK(cam.currentBiome(w)==biome(soil));
+    for(size_t i=0;i<BiomeCount;i++) {
+        CHECK(cam.visit(Biome(i)) && cam.currentBiome(w)==Biome(i));
+        CHECK(w.at(cam.frame(w).eye)==Air);
+    }
+    cam.nextBiome();
+    CHECK(cam.currentBiome(w)==Biome::Ocean);
+    cam.preset(View::Meadow,true);
+    CHECK(length(cam.frame(w).eye-spawn.eye)<.01f);
+    cam.preset(View::Orbit,true);
+    auto origin=cam.frame(w).eye;
+    cam.zoom(-3);
+    for(int i=0;i<1200;i++) cam.update(1.f/240);
+    std::printf("zoom at 240 Hz: height=%.6f moving=%d\n",cam.altitude(),int(cam.moving()));
+    CHECK(cam.altitude()==MaxAltitude && !cam.moving());
+    cam.zoom(100);
+    for(int i=0;i<2000;i++) cam.update(1.f/1000);
+    CHECK(cam.altitude()==3.5f && !cam.moving());
+    cam.preset(View::Orbit,true);
+    cam.preset(View::Meadow);
+    for(int i=0;i<60;i++) cam.update(1.f/60);
+    auto mid=cam.altitude();
+    CHECK(mid>EyeHeight && mid<OrbitHeight);
+    cam.zoom(-1);
+    for(int i=0;i<180;i++) cam.update(1.f/60);
+    CHECK(cam.altitude()>mid && !cam.moving());
+    cam.preset(View::Orbit,true);
+    CHECK(length(cam.frame(w).eye-origin)<.001f);
+    cam.preset(View::Meadow);
+    float previous=cam.altitude();
+    for(int i=0;i<450;i++) {
+        cam.update(1.f/60);
+        Frame f=cam.frame(w);
+        CHECK(!solid(w.at(f.eye)));
+        CHECK(cam.altitude()<=previous);
+        previous=cam.altitude();
+        CHECK(std::abs(dot(f.front,f.right))<.0001f && std::abs(length(f.up)-1)<.0001f);
+        if(i>190) cam.orbit(.001f,.026f);
+    }
+    CHECK(cam.altitude()==EyeHeight);
+    cam.turn(.25f,.2f);
+    cam.preset(View::Meadow,true);
+    CHECK(dot(unit(cam.frame(w).eye),unit(origin))>.99999f);
+    CHECK(!water(w.at(unit(origin)*(w.floorRadius(unit(origin))-SurfaceClearance))));
+    return hash;
+}
+int main() {
+    try {
+        storage(); packing(); coop(); climateBands();
+        auto a=testPlanet(1);
+        CHECK(testPlanet(0)==a);
+        CHECK(elevation({0,0,Sea},DefaultSeed)!=elevation({0,0,Sea},DefaultSeed+1));
+        std::puts("PASS");
+        return 0;
+    } catch (const std::exception& e) { std::fprintf(stderr,"FAIL: %s\n", e.what()); return 1; }
+}
