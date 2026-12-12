@@ -356,7 +356,10 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     bool liquid=raw>=8 && raw<=31;
     uint m=liquid ? 8 : (raw>=32 ? raw-21 : raw);
     float3 n=normalize(pos);
-    float3 face=hit.normal;
+    // The surface is a staircase at the 0,5 group scale. Blending the face
+    // normal toward the local up keeps a riser from shading much darker than
+    // the tread next to it, which otherwise draws a lattice over every slope.
+    float3 face=normalize(lerp(hit.normal,n,.5));
     float3 tint=palette[m];
     float shore=0;
     float3 bottom=0;
@@ -408,9 +411,15 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
         // Every accumulated sample carries its own sub-pixel jitter, so bending
         // the sun ray by it turns a hard shadow edge into a soft one.
         float3 soft=normalize(sun+float3(jitter.x,jitter.y,-jitter.x)*.06);
-        float3 start=pos+face*.012+soft*.012;
+        float3 start=pos+hit.normal*.012+soft*.012;
         Hit blocker=castRay(start,soft,222,128*DENSITY);
-        if(blocker.material!=0) visible*=plant ? .12 : .035;
+        if(blocker.material!=0) {
+            // The surface is a staircase at the 0,5 group scale, so a riser half
+            // a unit away would shade every tread beside it and draw a lattice
+            // over the whole slope. Only a blocker further off is a shadow.
+            const float reach=smoothstep(.4f,2.f,blocker.distance);
+            visible*=lerp(.62f,plant ? .12f : .035f,reach);
+        }
     }
     float ao=1;
     if(distance<185) ao=lerp(ambientVisibility(hit,pos),1,smoothstep(85,185,distance));
@@ -485,7 +494,7 @@ float4 traceScene(float4 pixel,bool coverage) {
     const float bq=dot(eye,dir), cq=dot(eye,eye)-Rc*Rc, disc=bq*bq-cq;
     const float tCloud=-bq+sqrt(max(disc,0.));
     if(disc>0. && tCloud<tScene && cloud>.01) {
-        const float3 p=(eye+dir*tCloud)/260.+float3(time*.012,0.,time*.007);
+        const float3 p=(eye+dir*tCloud)/95.+float3(time*.02,0.,time*.012);
         const float n=vnoise(p)*.65+vnoise(p*2.3)*.35;
         const float cover=smoothstep(1.-cloud,1.-cloud+.35,n);
         const float lit=smoothstep(-.24,.28,dot(normalize(eye),sun));
