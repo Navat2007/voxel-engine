@@ -452,6 +452,15 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     }
     if(liquid) {
         float3 wave=normalize(lerp(n,face,.16));
+        // Living water: the normal drifts with a slow noise, so the glint and
+        // the reflection move instead of freezing like glass. The swell fades
+        // with distance, where it would only shimmer.
+        const float swell=1.-smoothstep(150.,600.,distance);
+        if(swell>0.) {
+            const float3 wp=pos*.31+float3(time*.33,time*.21,time*.27);
+            const float3 drift=float3(vnoise(wp),vnoise(wp+19.7),vnoise(wp+47.3))-.5;
+            wave=normalize(wave+drift*.24*swell);
+        }
         float spec=pow(saturate(dot(reflect(dir,wave),sun)),130);
         float fresnel=pow(1-saturate(dot(-dir,n)),4);
         float local=1-smoothstep(115,185,distance);
