@@ -90,6 +90,13 @@ float vnoise(float3 p) {
     float h=random3(int3(i)+int3(0,1,1)), k=random3(int3(i)+int3(1,1,1));
     return lerp(lerp(lerp(a,b,f.x),lerp(c,d,f.x),f.y),lerp(lerp(e,g,f.x),lerp(h,k,f.x),f.y),f.z);
 }
+// Cloud cover at a point of the shell. The sky and the ground shadow both read
+// it, so a cloud that drifts overhead darkens the ground under it.
+float cloudAt(float3 where) {
+    const float3 p=where/95.+float3(time*.02,0.,time*.012);
+    const float n=vnoise(p)*.65+vnoise(p*2.3)*.35;
+    return smoothstep(1.-cloud,1.-cloud+.35,n);
+}
 uint topIndex(uint3 p) {
     uint3 q=p>>5;
     return q.x+GRID*(q.y+GRID*q.z);
@@ -420,6 +427,12 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
             const float reach=smoothstep(.4f,2.f,blocker.distance);
             visible*=lerp(.62f,plant ? .12f : .035f,reach);
         }
+        // The shell the sky draws also shades the ground: a cloud between this
+        // point and the sun dims the direct light under it.
+        const float shell=radius+150.;
+        const float sb=dot(pos,soft), sc=dot(pos,pos)-shell*shell;
+        const float sdisc=sb*sb-sc;
+        if(sdisc>0. && cloud>.01) visible*=1.-.7*cloudAt(pos+soft*(-sb+sqrt(sdisc)));
     }
     float ao=1;
     if(distance<185) ao=lerp(ambientVisibility(hit,pos),1,smoothstep(85,185,distance));
@@ -494,9 +507,7 @@ float4 traceScene(float4 pixel,bool coverage) {
     const float bq=dot(eye,dir), cq=dot(eye,eye)-Rc*Rc, disc=bq*bq-cq;
     const float tCloud=-bq+sqrt(max(disc,0.));
     if(disc>0. && tCloud<tScene && cloud>.01) {
-        const float3 p=(eye+dir*tCloud)/95.+float3(time*.02,0.,time*.012);
-        const float n=vnoise(p)*.65+vnoise(p*2.3)*.35;
-        const float cover=smoothstep(1.-cloud,1.-cloud+.35,n);
+        const float cover=cloudAt(eye+dir*tCloud);
         const float lit=smoothstep(-.24,.28,dot(normalize(eye),sun));
         const float3 tone=lerp(float3(.26,.29,.34),float3(1.22,1.19,1.15),saturate(lit*(1.-cloud*.55)));
         color=lerp(color,tone,cover*.85);
