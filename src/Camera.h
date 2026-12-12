@@ -17,6 +17,7 @@ inline Vec sunAt(float timeOfDay) {
 enum class Sky : uint8_t { Auto, Clear, Cloudy, Rain, Snow, Fog, Count };
 struct Weather { float cloud=.35f, rain=0.f, snow=0.f, haze=0.f; };
 inline constexpr const wchar_t* SkyNames[]={L"Авто",L"Ясно",L"Облачно",L"Дождь",L"Снег",L"Туман"};
+inline constexpr const wchar_t* SkyIds[]={L"auto",L"clear",L"cloudy",L"rain",L"snow",L"fog"};
 inline Weather weather(Sky mode,float seconds) {
     switch(mode) {
         case Sky::Clear: return {.1f,0.f,0.f,0.f};

@@ -24,6 +24,8 @@ struct Options {
     UINT width=1920,height=1080;
     bool benchmark=false,physics=false,sequence=false,biomes=false,flight=false;
     View start=View::Meadow;
+    float timeOfDay=.5f;
+    Sky sky=Sky::Auto;
 };
 uint32_t parseNumber(const std::wstring& text) {
     if(text.empty() || text.find_first_not_of(L"0123456789")!=std::wstring::npos)
@@ -57,7 +59,17 @@ Options parse(int count,wchar_t** args) {
             o.height=parseNumber(size.substr(sep+1));
             if(o.width<320 || o.height<180 || o.width>7680 || o.height>4320)
                 throw std::invalid_argument("Invalid dimensions");
-        } else throw std::invalid_argument("Options: --seed N --surface --orbit --capture DIR --benchmark DIR --physics DIR --sequence DIR --biomes DIR --flight DIR --size WIDTHxHEIGHT");
+        } else if(arg==L"--time") {
+            auto hours=parseNumber(value());
+            if(hours>24) throw std::invalid_argument("Time must be 0..24 hours");
+            o.timeOfDay=hours/24.f;
+        } else if(arg==L"--weather") {
+            auto name=value();
+            int found=-1;
+            for(int k=0;k<int(Sky::Count);++k) if(name==SkyIds[k]) found=k;
+            if(found<0) throw std::invalid_argument("Weather: auto clear cloudy rain snow fog");
+            o.sky=Sky(found);
+        } else throw std::invalid_argument("Options: --seed N --surface --orbit --capture DIR --benchmark DIR --physics DIR --sequence DIR --biomes DIR --flight DIR --size WIDTHxHEIGHT --time HOURS --weather NAME");
     }
     return o;
 }
@@ -301,6 +313,7 @@ void inspect(const Options& opts,Renderer& renderer,Camera& camera,World& w,doub
     log<<std::fixed<<std::setprecision(3);
     char nameUtf8[512]{};
     WideCharToMultiByte(CP_UTF8,0,renderer.adapter().c_str(),-1,nameUtf8,sizeof(nameUtf8),nullptr,nullptr);
+    renderer.environment(weather(opts.sky,0.f),0.f);
     log<<"GPU: "<<nameUtf8<<" "<<opts.width<<"x"<<opts.height<<"\n";
     // The reported grid size is the packed result. Generation holds every
     // brick unpacked, so the peak is several times larger and worth reporting.
@@ -396,6 +409,7 @@ int app(const Options& options) {
     double elapsed=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     Camera camera(world);
     camera.preset(options.start,true);
+    camera.setTime(options.timeOfDay);
     Controls input{camera};
     const bool interactive=options.directory.empty();
     HWND window=interactive || options.benchmark ? createWindow(input,options.seed) : nullptr;
