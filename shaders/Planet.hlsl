@@ -306,6 +306,20 @@ float ambientVisibility(Hit hit,float3 hitPos) {
     return saturate(1-.28*(ox+oy));
 }
 
+// Sky light: the zenith ray costs almost nothing, because open air skips whole
+// chunks. Only when it is blocked do two tilted rays tell a cave roof, which
+// closes every direction, from a tree crown, which leaves the sides open.
+// Water lets the sky through, so a sea floor is not treated as enclosed.
+bool openSky(Hit h) { return h.material==0 || (h.material>=8 && h.material<=31); }
+float skyLight(float3 pos,float3 n) {
+    float3 start=pos+n*.03;
+    if(openSky(castRay(start,n,64.,160))) return 1.;
+    float3 t=normalize(cross(n,abs(n.y)<.85 ? float3(0,0,1) : float3(1,0,0)));
+    bool open=openSky(castRay(start,normalize(n+t),64.,160))
+           || openSky(castRay(start,normalize(n-t),64.,160));
+    return open ? .62 : .07;
+}
+
 float3 sky(float3 ro,float3 dir,float nearGround,float impact) {
     float3 n=normalize(ro);
     float skyY=dot(n,dir);
@@ -378,15 +392,21 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     float sunlight=saturate(altitude);
     float visible=day;
     if(day>.01 && (!liquid || distance<185)) {
-        float3 start=pos+face*.012+sun*.012;
-        Hit blocker=castRay(start,sun,222,128*DENSITY);
+        // Every accumulated sample carries its own sub-pixel jitter, so bending
+        // the sun ray by it turns a hard shadow edge into a soft one.
+        float3 soft=normalize(sun+float3(jitter.x,jitter.y,-jitter.x)*.06);
+        float3 start=pos+face*.012+soft*.012;
+        Hit blocker=castRay(start,soft,222,128*DENSITY);
         if(blocker.material!=0) visible*=plant ? .12 : .035;
     }
     float ao=1;
     if(distance<185) ao=lerp(ambientVisibility(hit,pos),1,smoothstep(85,185,distance));
+    // Without this a cave is lit exactly like an open meadow: nothing in the
+    // lighting above knows whether the sky is reachable.
+    const float sky=skyLight(pos,n);
     float slope=saturate(dot(face,n)*.5+.5);
     float3 ambient=lerp(float3(.22,.136,.105),float3(.255,.355,.49),slope);
-    ambient*=lerp(float3(.18,.24,.46),float3(1,1,1),day);
+    ambient*=lerp(float3(.18,.24,.46),float3(1,1,1),day)*sky;
     float diffuse=lerp(lambert,sunlight,plant ? .61 : .39);
     float3 direct=float3(1.83,1.51,.99)*visible*(diffuse+.10);
     float3 color=albedo*(ambient*ao*ao+direct*ao);
@@ -412,7 +432,7 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     float fog=1-exp(-distance*distance*.000008);
     float backLight=pow(saturate(dot(dir,sun)),6)*day;
     air=lerp(air,float3(1.45,.99,.49),.8*backLight);
-    color=lerp(color,air,nearGround*fog*.59);
+    color=lerp(color,air,nearGround*fog*.59*sky);
     color+=float3(.46,.29,.12)*nearGround*backLight*(1-exp(-distance*.019));
     color+=air*(1-nearGround)*pow(horizon,3)*.65;
     return color;
