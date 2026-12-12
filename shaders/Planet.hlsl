@@ -460,7 +460,13 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
         if(swell>0.) {
             const float3 wp=pos*.31+float3(time*.33,time*.21,time*.27);
             const float3 drift=float3(vnoise(wp),vnoise(wp+19.7),vnoise(wp+47.3))-.5;
-            wave=normalize(wave+drift*.24*swell);
+            // Rain roughens the surface with a faster, finer ripple.
+            float3 ripple=0.;
+            if(rain>.01) {
+                const float3 rp=pos*1.7+float3(time*2.1,time*1.7,time*1.9);
+                ripple=(float3(vnoise(rp),vnoise(rp+11.3),vnoise(rp+29.1))-.5)*(.5*rain);
+            }
+            wave=normalize(wave+(drift*.24+ripple)*swell);
         }
         float spec=pow(saturate(dot(reflect(dir,wave),sun)),130);
         float fresnel=pow(1-saturate(dot(-dir,n)),4);
