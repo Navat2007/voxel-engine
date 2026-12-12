@@ -224,6 +224,6 @@ Frame Camera::frame(const World& world) const {
     float pitch=std::clamp(.108f+1.46279633f*smooth(16,221,height)+pitchOffset,-1.49f,1.57079633f);
     Vec front=unit(heading*std::cos(pitch)-n*std::sin(pitch));
     Vec right=unit(cross(heading,n));
-    return {p,front,right,unit(cross(right,front))};
+    return {p,front,right,unit(cross(right,front)),sunAt(timeOfDay)};
 }
 } // namespace planet

@@ -120,6 +120,26 @@ static void climateBands() {
         std::printf("climate seed=%u: land=%u sea=%u polar=%u equatorial=%u\n",seed,land,sea,cold,hot);
     }
 }
+static void dayCycle() {
+    // Noon keeps the reference sun the overlook search was built for.
+    CHECK(length(sunAt(.5f)-sunlight())<1e-6f);
+    CHECK(length(sunAt(0.f)+sunlight())<1e-6f);
+    CHECK(length(sunAt(1.f)+sunlight())<1e-6f);
+    const Vec axis=unit(cross(sunlight(),Vec{0,1,0}));
+    Random rng{4242};
+    for(int i=0;i<64;++i) {
+        Vec n=unit(rng.ball());
+        float high=-2,low=2;
+        for(int t=0;t<96;++t) {
+            Vec s=sunAt(t/96.f);
+            CHECK(std::abs(length(s)-1)<1e-5f && std::abs(dot(s,axis))<1e-5f);
+            float e=dot(n,s);
+            high=std::max(high,e); low=std::min(low,e);
+        }
+        CHECK(high>.05f && low<-.05f);
+    }
+    std::puts("day cycle: noon matches the reference sun, midnight is opposite, every point gets day and night");
+}
 static void survey(const World& w) {
     std::array<unsigned,BiomeCount> count{};
     Random points{917};
@@ -237,7 +257,7 @@ static uint64_t testPlanet(unsigned workers) {
 }
 int main() {
     try {
-        storage(); packing(); coop(); climateBands();
+        storage(); packing(); coop(); climateBands(); dayCycle();
         auto a=testPlanet(1);
         CHECK(testPlanet(0)==a);
         CHECK(elevation({0,0,Sea},DefaultSeed)!=elevation({0,0,Sea},DefaultSeed+1));

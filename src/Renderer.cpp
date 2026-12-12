@@ -305,7 +305,7 @@ void Renderer::draw(Frame f,unsigned sample) {
         {-.125f,-.375f},{.375f,.375f},{-.375f,-.375f},{.125f,-.125f},{-.125f,.125f}};
     sample%=std::size(pattern);
     Constants data{f.eye,1.f/width,f.front,1.f/height,f.right,HalfFovTangent,f.up,1.f/(1+sample),
-                   sunlight(),Sea,{pattern[sample][0],pattern[sample][1]},{}};
+                   f.sun,Sea,{pattern[sample][0],pattern[sample][1]},{}};
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(ctx->Map(constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped),"Map camera");
     std::memcpy(mapped.pData,&data,sizeof(data));
@@ -382,7 +382,7 @@ void Renderer::verifyFine(const World& w,Vec centre) {
     }
     const Cell pivot=Cell::from(centre);
     ctx->PSSetShader(fineCheck.Get(),nullptr,0);
-    draw({{float(pivot.x),float(pivot.y),float(pivot.z)},{float(width),0,0},{},{}},0);
+    draw({{float(pivot.x),float(pivot.y),float(pivot.z)},{float(width),0,0},{},{},{}},0);
     ctx->PSSetShader(ps.Get(),nullptr,0);
     D3D11_MAPPED_SUBRESOURCE pixels{};
     auto staging=readScene(pixels);

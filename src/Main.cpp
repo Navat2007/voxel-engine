@@ -14,6 +14,9 @@ namespace planet {
 namespace {
 using Clock=std::chrono::steady_clock;
 constexpr unsigned Samples=9;
+// A full day lasts ten minutes. The sun advances one step per wake-up, which
+// is how often the accumulated frame has to be rebuilt from scratch.
+constexpr float DaySeconds=600.f, SunStepDegrees=.25f;
 struct Options {
     uint32_t seed=DefaultSeed;
     fs::path directory;
@@ -63,7 +66,9 @@ struct Controls {
     struct Action { Tool tool; int x,y; };
     std::vector<Action> actions;
     int x{},y{};
-    bool dragging=false,look=false,changed=true,moved=false,paused=false,wind=true;
+    bool dragging=false,look=false,changed=true,moved=false,paused=false,wind=true,cycle=true;
+    float timeOfDay=.5f;
+    Vec lastSun=sunlight();
     bool keys[256]{};
     explicit Controls(Camera& cam):camera(cam) {}
     void tick(float dt) {
@@ -121,6 +126,9 @@ LRESULT CALLBACK events(HWND hwnd,UINT message,WPARAM key,LPARAM data) {
             if(key=='B') ctl.camera.nextBiome();
             if(key=='P') ctl.paused=!ctl.paused;
             if(key=='V') ctl.wind=!ctl.wind;
+            if(key=='N') ctl.cycle=!ctl.cycle;
+            if(key==VK_OEM_4) ctl.timeOfDay-=1.f/24;
+            if(key==VK_OEM_6) ctl.timeOfDay+=1.f/24;
             ctl.keys[key]=true;
             ctl.changed=true;
         }
@@ -202,14 +210,23 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
         GetClientRect(window,&r);
         if(IsIconic(window) || !r.right || !r.bottom) { WaitMessage(); previous=Clock::now(); continue; }
         auto now=Clock::now();
-        float dt=std::min(.1f,std::chrono::duration<float>(now-previous).count());
+        const float real=std::chrono::duration<float>(now-previous).count();
+        float dt=std::min(.1f,real);
         input.tick(dt);
         previous=now;
+        if(input.cycle) input.timeOfDay+=real/DaySeconds;
+        input.timeOfDay-=std::floor(input.timeOfDay);
+        input.camera.setTime(input.timeOfDay);
+        const Vec sun=sunAt(input.timeOfDay);
+        if(dot(sun,input.lastSun)<.99999f) { input.lastSun=sun; input.changed=true; }
         auto local=input.camera.currentBiome(world);
-        int title=(input.wind?windTitle:0)|(input.paused?pauseTitle:0)|(int(local)<<2);
+        const int minutes=int(input.timeOfDay*1440);
+        int title=(input.wind?windTitle:0)|(input.paused?pauseTitle:0)|(int(local)<<2)|((minutes/15)<<8);
         if(title!=previousTitle) {
+            wchar_t clock[8]{};
+            std::swprintf(clock,8,L"%02d:%02d",minutes/60,minutes%60);
             std::wstring name=L"Воксельная планета  /  "+std::to_wstring(world.seed)+
-                L"  /  "+Biomes[size_t(local)].name+L"     B  Следующий биом";
+                L"  /  "+Biomes[size_t(local)].name+L"  /  "+clock+L"     B  Следующий биом";
             if(input.paused) name+=L"     Физика на паузе (P)";
             name+=input.wind ? L"     Ветер включён (V)" : L"     Штиль (V)";
             name+=L"     ЛКМ  Копать     Ctrl+ЛКМ  1 воксель     ПКМ  Вода     СКМ  Порыв     Пробел  Поляна";
@@ -239,9 +256,12 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
         bool running=!input.paused && physics.awake();
         if(input.changed) { samples=0; input.changed=false; }
         if(samples>=(running ? 2u : Samples)) {
-            DWORD wait=running ? DWORD(std::ceil((StepSeconds-elapsed)*1000)) : INFINITE;
+            // A moving sun wakes the loop often enough to keep the sky current.
+            const DWORD sunWait=DWORD(SunStepDegrees*DaySeconds/360.f*1000.f);
+            DWORD wait=running ? DWORD(std::ceil((StepSeconds-elapsed)*1000))
+                               : input.cycle ? sunWait : INFINITE;
             MsgWaitForMultipleObjectsEx(0,nullptr,wait,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
-            if(!running) previous=Clock::now();
+            if(!running && !input.cycle) previous=Clock::now();
             continue;
         }
         renderer.resize(r.right,r.bottom);
