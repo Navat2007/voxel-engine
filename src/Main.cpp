@@ -148,6 +148,7 @@ LRESULT CALLBACK events(HWND hwnd,UINT message,WPARAM key,LPARAM data) {
             if(key=='N') ctl.cycle=!ctl.cycle;
             if(key=='G') ctl.sky=Sky((int(ctl.sky)+1)%int(Sky::Count));
             if(key=='X' && !ctl.paused) ctl.actions.push_back({Tool::Blast,ctl.mx,ctl.my});
+            if(key=='C' && !ctl.paused) ctl.actions.push_back({Tool::Build,ctl.mx,ctl.my});
             if(key==VK_OEM_4) ctl.timeOfDay-=1.f/24;
             if(key==VK_OEM_6) ctl.timeOfDay+=1.f/24;
             ctl.keys[key]=true;

@@ -222,6 +222,20 @@ static void rain() {
     VERIFY(low==placed);
     std::printf("rain: %u drops placed, conserved, settled on the floor\n",placed);
 }
+static void build() {
+    World w;
+    tank(w);
+    Physics p(w);
+    const Vec origin=centreOf(0,790,0);
+    VERIFY(p.interact(Tool::Build,origin,{0,-1,0}));
+    VERIFY(w.fineAt(0,767,0)==Stone && w.fineAt(0,766,0)==Rock);
+    // A second block stacks on the first.
+    VERIFY(p.interact(Tool::Build,origin,{0,-1,0}));
+    VERIFY(w.fineAt(0,768,0)==Stone && w.fineAt(0,767,0)==Stone);
+    // A ray that starts inside the solid block places nothing.
+    VERIFY(!p.interact(Tool::Build,centreOf(0,767,0),{0,-1,0}));
+    std::puts("build: two blocks stacked on the floor, a ray from inside places nothing");
+}
 static void ocean(World& w) {
     Physics p(w);
     Random random{57};
@@ -301,6 +315,6 @@ static void grass() {
 }
 
 int main() {
-    try { subdivision(); fineGrid(); radial(); liquid(); collapse(); diagonal(); submerged(); blast(); rain(); grass(); std::puts("PHYSICS PASS"); return 0; }
+    try { subdivision(); fineGrid(); radial(); liquid(); collapse(); diagonal(); submerged(); blast(); rain(); build(); grass(); std::puts("PHYSICS PASS"); return 0; }
     catch(const std::exception& e) { std::fprintf(stderr,"FAIL: %s\n",e.what());return 1; }
 }

@@ -47,12 +47,36 @@ bool Physics::interact(Tool tool,Vec origin,Vec dir) {
     if(tool==Tool::Dig) return excavate(p,2.1f)>0;
     // A blast takes a sphere of 34 cells and throws the debris wider.
     if(tool==Tool::Blast) return excavate(p,3.4f)>0;
+    if(tool==Tool::Build) return place(origin,dir,Stone);
     if(tool==Tool::Pour) return pour(p+unit(p)*3.1f,1.30f)>0;
     gustCentre=p;
     gustTime=65;
     refreshGrass=true;
     gust(p);
     return true;
+}
+
+bool Physics::place(Vec origin,Vec dir,Material m) {
+    if(!fixture(m)) return false;
+    auto hit=pick(origin,dir,true);
+    if(!hit) return false;
+    // Walk the ray again in half-cell steps and take the last open cell before
+    // the surface: that is the face the cursor points at. A ray that starts
+    // inside the solid meets it at once and places nothing.
+    const Vec step=unit(dir)*VoxelSize*.5f;
+    const float reach=length(hit->center()-origin)+VoxelSize;
+    Vec p=origin;
+    Cell target;
+    bool open=false;
+    for(int i=0;i<40000 && length(p-origin)<=reach;++i) {
+        Cell c=Cell::from(p);
+        if(!c.valid() || fixture(at(c))) break;
+        target=c;
+        open=true;
+        p=p+step;
+    }
+    if(!open || at(target)!=Air) return false;
+    return write(target,m);
 }
 
 void Physics::gust(Vec p,float radius,float impulse) {

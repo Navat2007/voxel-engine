@@ -26,7 +26,7 @@ using CellSet=std::unordered_set<Cell,CellHash>;
 inline constexpr Cell Neighbours[]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
 inline constexpr float StepSeconds=1.f/30;
 inline constexpr float HalfFovTangent=.515f;
-enum class Tool { Dig, Pour, Gust, Chip, Blast };
+enum class Tool { Dig, Pour, Gust, Chip, Blast, Build };
 
 struct Motion {
     unsigned loose{}, detached{}, landed{}, transfers{}, crushed{}, bent{};
@@ -78,6 +78,8 @@ public:
     void restoreGrass();
     Material at(Cell p) const { return w.fineAt(p.x,p.y,p.z); }
     std::optional<Cell> pick(Vec origin,Vec direction,bool throughWater=false) const;
+    // Puts a solid block against the surface under the cursor.
+    bool place(Vec origin,Vec direction,Material m);
     bool interact(Tool tool,Vec origin,Vec direction);
     unsigned excavate(Vec centre,float radius);
     unsigned pour(Vec centre,float radius);
