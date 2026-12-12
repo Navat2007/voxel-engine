@@ -18,6 +18,9 @@ Field blend(Field a,Field b,float t) {
 // The band keeps carving below the surface skin so entrances stay rare, and
 // PlantReach is how far a blade or flower can write above its root.
 constexpr float CaveDepth=24.f, CaveStart=.5f, CaveRadius2=.012f, PlantReach=8.f, CaveLakeDepth=14.f;
+// Ore veins: a second noise on the same lattice. The deeper into the vein,
+// the rarer the metal, so one vein never mixes two.
+constexpr float OreDepth=5.f, OreThreshold=.7f, OreBand=.08f;
 struct Lattice {
     Field f[5][5][5];
     uint32_t sample(Vec start,uint32_t seed,bool reuseLeft,float h) {
@@ -89,12 +92,21 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
     // period is nineteen units and more, so this still oversamples it ten
     // times, and interpolating keeps carving at cell resolution.
     const bool band=low<-CaveStart && high>-CaveDepth;
-    float cave[3][3][3];
+    float cave[3][3][3], ore[3][3][3];
     if(band) for(int z=0;z<3;++z) for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
         const Vec p=start+Vec{float(x*2),float(y*2),float(z*2)};
         const float a=noise(p/23.f,seed+101), b=noise(p/19.f,seed+103);
         cave[z][y][x]=a*a+b*b;
+        ore[z][y][x]=noise(p/7.f,seed+211);
     }
+    auto sample=[](const float f[3][3][3],float u,float v,float w) {
+        const int xi=std::min(1,int(u)), yi=std::min(1,int(v)), zi=std::min(1,int(w));
+        const float fx=u-xi, fy=v-yi, fz=w-zi;
+        auto at=[&](int dz,int dy,int dx) { return f[zi+dz][yi+dy][xi+dx]; };
+        const float c00=mix(at(0,0,0),at(0,0,1),fx), c10=mix(at(0,1,0),at(0,1,1),fx);
+        const float c01=mix(at(1,0,0),at(1,0,1),fx), c11=mix(at(1,1,0),at(1,1,1),fx);
+        return mix(mix(c00,c10,fy),mix(c01,c11,fy),fz);
+    };
 
     Brick b;
     uint64_t used=0;
@@ -114,14 +126,13 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
                 const float depth=-f.distance;
                 if(band && depth>CaveStart && depth<CaveDepth && fixture(m)) {
                     const float cu=(x+.5f)*.25f, cv=(y+.5f)*.25f, cw=(z+.5f)*.25f;
-                    const int xi=std::min(1,int(cu)), yi=std::min(1,int(cv)), zi=std::min(1,int(cw));
-                    const float fx=cu-xi, fy=cv-yi, fz=cw-zi;
-                    auto at=[&](int dz,int dy,int dx) { return cave[zi+dz][yi+dy][xi+dx]; };
-                    const float c00=mix(at(0,0,0),at(0,0,1),fx), c10=mix(at(0,1,0),at(0,1,1),fx);
-                    const float c01=mix(at(1,0,0),at(1,0,1),fx), c11=mix(at(1,1,0),at(1,1,1),fx);
                     // Deep enough below sea level the cave holds water.
-                    if(mix(mix(c00,c10,fy),mix(c01,c11,fy),fz)<CaveRadius2)
+                    if(sample(cave,cu,cv,cw)<CaveRadius2)
                         m=level<-1.f && depth>CaveLakeDepth ? Lagoon : Air;
+                }
+                if(band && depth>OreDepth && fixture(m)) {
+                    const float o=sample(ore,(x+.5f)*.25f,(y+.5f)*.25f,(z+.5f)*.25f);
+                    if(o>OreThreshold) m=Material(Coal+std::min(3,int((o-OreThreshold)/OreBand)));
                 }
                 b.cell[x+8*y+64*z]=m;
                 used|=uint64_t(1)<<m;

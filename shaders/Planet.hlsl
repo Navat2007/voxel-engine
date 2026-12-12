@@ -61,7 +61,7 @@ float4 vsMain(uint vertex : SV_VertexID) : SV_Position {
     return float4(vertex==1 ? 3.0 : -1.0, vertex==2 ? -3.0 : 1.0,0,1);
 }
 
-static const float3 palette[38] = {
+static const float3 palette[42] = {
     float3(0,0,0), float3(.39,.36,.35), float3(.49,.31,.20), float3(.98,.83,.59),
     float3(.29,.54,.24), float3(.53,.71,.27), float3(.40,.59,.35), float3(.91,.97,1),
     float3(.045,.25,.49), float3(.045,.51,.68), float3(.15,.80,.76),
@@ -71,7 +71,8 @@ static const float3 palette[38] = {
     float3(1,.63,.03), float3(.57,.37,1), float3(1,.39,.69), float3(1,.12,.08), float3(.53,.51,.50),
     float3(.92,.67,.36), float3(.76,.64,.27), float3(.18,.46,.24), float3(.25,.42,.29),
     float3(.50,.51,.34), float3(.65,.62,.34), float3(.34,.59,.31),
-    float3(.86,.74,.36), float3(.21,.57,.28), float3(.52,.60,.38)
+    float3(.86,.74,.36), float3(.21,.57,.28), float3(.52,.60,.38),
+    float3(.13,.13,.14), float3(.62,.38,.26), float3(.72,.48,.30), float3(.45,.85,.95)
 };
 float random3(int3 p) {
     uint h=uint(p.x)*0x8da6b343u ^ uint(p.y)*0xd8163841u ^ uint(p.z)*0xcb1ab31fu;
@@ -164,7 +165,7 @@ int family(uint m) {
     if(m>=34 && m<=39) return 2;
     if(m>=43 && m<=47) return 3;
     if(m==42) return 5;
-    return (m==40 || m==41 || m>=56) ? 4 : 0;
+    return (m==40 || m==41 || (m>=56 && m<=58)) ? 4 : 0;
 }
 static const int3 axes[6]={int3(1,0,0),int3(-1,0,0),int3(0,1,0),int3(0,-1,0),int3(0,0,1),int3(0,0,-1)};
 uint shapeId(uint3 c,uint m) {
@@ -398,7 +399,7 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
         tint=lerp(tint,palette[8],smoothstep(8,23,depth));
         tint=lerp(tint,tint*float3(.84,.80,1.04),smoothstep(.42,.91,abs(n.y)));
     }
-    bool plant=(m>=13 && m<=26) || m>=35;
+    bool plant=(m>=13 && m<=26) || (m>=35 && m<=37);
     float noise=random3(distance<DETAIL ? hit.fine : hit.cell);
     float patch=random3(hit.cell);
     float grains=lerp(.89,1.10,noise)*lerp(.95,1.05,patch);

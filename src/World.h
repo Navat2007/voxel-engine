@@ -29,10 +29,11 @@ enum Material : uint8_t {
     Air, Rock, Earth, Sand, Turf, Meadow, Alpine, Snow, Lagoon=8, SeaBlue=16, Ocean=31,
     Bark, Birch, Pine, Leaf, Lime, Gold, Amber, Scarlet,
     Grass, LightGrass, Stem, Daisy, Sun, Iris, Rose, Poppy, Stone,
-    Dune, Ochre, Humus, Podzol, Moss, Steppe, Silt, Straw, Fern, Sage, Count
+    Dune, Ochre, Humus, Podzol, Moss, Steppe, Silt, Straw, Fern, Sage,
+    Coal, Iron, Copper, Crystal, Count
 };
 inline bool water(Material m) { return m >= Lagoon && m <= Ocean; }
-inline bool ground(Material m) { return (m > Air && m <= Ocean) || (m>=Stone && m<=Silt); }
+inline bool ground(Material m) { return (m > Air && m <= Ocean) || (m>=Stone && m<=Silt) || (m>=Coal && m<=Crystal); }
 inline bool solid(Material m) { return ground(m) || (m >= Bark && m <= Scarlet); }
 inline bool fixture(Material m) { return solid(m) && !water(m); }
 inline bool herb(Material m) { return (m>=Grass && m<=Poppy) || (m>=Straw && m<=Sage); }

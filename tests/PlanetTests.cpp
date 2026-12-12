@@ -163,6 +163,30 @@ static void caves(const World& w) {
     CHECK(lake>0);
     std::printf("caves: %.1f%% air, %u lake cells of %u samples under the surface\n",share,lake,air+solid+lake);
 }
+static void ores(const World& w) {
+    // Veins live below the surface skin, and a vein never mixes two metals.
+    Random rng{881};
+    unsigned coal=0,iron=0,copper=0,crystal=0,rock=0;
+    for(int i=0;i<3000;++i) {
+        Vec n=unit(rng.ball());
+        Material soil;
+        const float r=w.floorRadius(n,&soil);
+        if(soil==Air || water(soil)) continue;
+        for(float d=6.f;d<=24.f;d+=.5f) {
+            const Material m=w.at(n*(r-d));
+            if(m==Coal) ++coal; else if(m==Iron) ++iron;
+            else if(m==Copper) ++copper; else if(m==Crystal) ++crystal;
+            else if(fixture(m)) ++rock;
+        }
+    }
+    const unsigned all=coal+iron+copper+crystal;
+    CHECK(coal>0 && iron>0 && copper>0 && crystal>0);
+    CHECK(coal>iron && iron>copper && copper>crystal);
+    const double share=100.*all/(rock+all);
+    CHECK(share>.2 && share<12);
+    std::printf("ores: %.1f%% of the rock 6..24 units down, coal=%u iron=%u copper=%u crystal=%u\n",
+                share,coal,iron,copper,crystal);
+}
 static void survey(const World& w) {
     std::array<unsigned,BiomeCount> count{};
     Random points{917};
@@ -220,6 +244,7 @@ static uint64_t testPlanet(unsigned workers) {
     for (Material m : {Ocean,Lagoon,Sand,Snow,Turf,Bark,Leaf,Grass,Daisy}) CHECK(histogram[m]>0);
     survey(w);
     caves(w);
+    ores(w);
     Random rng{529};
     // Caves may open air between the lowest land and sea level, but they
     // must not hollow a column out and must never leave water above it.
