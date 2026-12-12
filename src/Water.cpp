@@ -58,6 +58,35 @@ unsigned Physics::pour(Vec point,float radius) {
     return count;
 }
 
+unsigned Physics::rain(Vec centre,float radius,unsigned count) {
+    if(!(radius>0 && radius<=200) || !count) return 0;
+    const Vec up=unit(centre);
+    Random rng{w.seed^uint32_t(ticks)*2654435761u};
+    unsigned placed=0;
+    for(unsigned i=0;i<count;++i) {
+        Vec q=centre+Vec{rng.range(-radius,radius),rng.range(-radius,radius),rng.range(-radius,radius)};
+        // Walk down to the ground: the drop lands in the last open cell above it.
+        Cell above;
+        bool ground=false,air=false;
+        for(int step=0;step<800;++step) {
+            Cell c=Cell::from(q);
+            if(!c.valid()) break;
+            Material m=at(c);
+            // A drop that starts inside the ground has no open cell above it.
+            if(m!=Air) { ground=air && fixture(m); break; }
+            above=c;
+            air=true;
+            q=q-up*VoxelSize;
+        }
+        if(!ground || !open(at(above))) continue;
+        write(above,Lagoon);
+        wake(above);
+        wakeAround(above);
+        ++placed;
+    }
+    return placed;
+}
+
 void Physics::flow() {
     // Each water voxel carries a single conserved unit. Active cells alone
     // are visited. The queue is FIFO and newly activated work waits one tick.

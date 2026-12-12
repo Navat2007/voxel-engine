@@ -81,6 +81,8 @@ public:
     bool interact(Tool tool,Vec origin,Vec direction);
     unsigned excavate(Vec centre,float radius);
     unsigned pour(Vec centre,float radius);
+    // Rain drops single water cells onto the surface around a point.
+    unsigned rain(Vec centre,float radius,unsigned count);
     void gust(Vec centre,float radius=19.f,float impulse=30.f);
     void wind(bool enable) { windEnabled=enable; }
     bool wind() const { return windEnabled; }

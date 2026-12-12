@@ -282,6 +282,8 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
             else elapsed+=dt;
             while(elapsed>=StepSeconds) {
                 physics.step(frame.eye);
+                // Rain leaves water on the ground around the camera.
+                if(sky.rain>.05f) physics.rain(frame.eye,40.f,2);
                 elapsed-=StepSeconds;
             }
             if(!physics.dirty.words.empty()) {

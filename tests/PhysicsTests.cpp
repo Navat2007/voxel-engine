@@ -205,6 +205,23 @@ static void blast() {
     std::printf("blast: %u cells removed, %zu bodies, %u landed\n",before-after,bodies,p.motion.landed);
     VERIFY(p.motion.landed>0);
 }
+static void rain() {
+    World w;
+    tank(w);
+    Physics p(w);
+    const unsigned before=volume(w);
+    // The radius stays inside the tank walls, or the drops would miss it.
+    const unsigned placed=p.rain({0,77.f,0},.5f,20);
+    VERIFY(placed>10);
+    for(int i=0;i<90;i++) p.step({0,1400,0});
+    VERIFY(volume(w)==before+placed);
+    VERIFY(!p.liquidQueue());
+    // Every drop must end up resting on the floor of the tank.
+    unsigned low=0;
+    for(int z=-6;z<=6;z++) for(int x=-8;x<=8;x++) low+=water(w.fineAt(x,767,z));
+    VERIFY(low==placed);
+    std::printf("rain: %u drops placed, conserved, settled on the floor\n",placed);
+}
 static void ocean(World& w) {
     Physics p(w);
     Random random{57};
@@ -284,6 +301,6 @@ static void grass() {
 }
 
 int main() {
-    try { subdivision(); fineGrid(); radial(); liquid(); collapse(); diagonal(); submerged(); blast(); grass(); std::puts("PHYSICS PASS"); return 0; }
+    try { subdivision(); fineGrid(); radial(); liquid(); collapse(); diagonal(); submerged(); blast(); rain(); grass(); std::puts("PHYSICS PASS"); return 0; }
     catch(const std::exception& e) { std::fprintf(stderr,"FAIL: %s\n",e.what());return 1; }
 }
