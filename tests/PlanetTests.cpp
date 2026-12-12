@@ -140,6 +140,26 @@ static void dayCycle() {
     }
     std::puts("day cycle: noon matches the reference sun, midnight is opposite, every point gets day and night");
 }
+static void caves(const World& w) {
+    // Share of air in the first 24 units under the surface. Guards against a
+    // threshold that carves nothing and against one that hollows the planet.
+    Random rng{733};
+    unsigned air=0,solid=0;
+    for(int i=0;i<3000;++i) {
+        Vec n=unit(rng.ball());
+        Material soil;
+        const float r=w.floorRadius(n,&soil);
+        if(soil==Air) continue;
+        for(float d=1.f;d<=24.f;d+=.5f) {
+            const Material m=w.at(n*(r-d));
+            if(m==Air) ++air;
+            else if(ground(m) && !water(m)) ++solid;
+        }
+    }
+    const double share=100.*air/(air+solid);
+    CHECK(share>.5 && share<25);
+    std::printf("caves: %.1f%% of the first 24 units under the surface is air, %u samples\n",share,air+solid);
+}
 static void survey(const World& w) {
     std::array<unsigned,BiomeCount> count{};
     Random points{917};
@@ -196,10 +216,19 @@ static uint64_t testPlanet(unsigned workers) {
     CHECK(w.bricks.empty() && mixed==w.staticCount && words==w.atlas.size());
     for (Material m : {Ocean,Lagoon,Sand,Snow,Turf,Bark,Leaf,Grass,Daisy}) CHECK(histogram[m]>0);
     survey(w);
+    caves(w);
     Random rng{529};
+    // Caves may open air between the lowest land and sea level, but they
+    // must not hollow a column out and must never leave water above it.
     for(int i=0;i<1000;++i) {
         Vec n=unit(rng.ball());
-        for(float r=Sea+MinLand-12;r<=Sea-1;r+=.5f) CHECK(ground(w.at(n*r)));
+        unsigned hollow=0;
+        for(float r=Sea+MinLand-12;r<=Sea-1;r+=.5f) {
+            const Material m=w.at(n*r);
+            CHECK(m==Air || ground(m));
+            hollow+=m==Air;
+        }
+        CHECK(hollow<40);
         CHECK(w.at(n*Limit)==Air);
     }
     Camera cam(w);

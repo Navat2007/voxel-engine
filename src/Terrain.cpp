@@ -13,6 +13,11 @@ Field blend(Field a,Field b,float t) {
     return {mix(a.distance,b.distance,t),mix(a.temperature,b.temperature,t),
             mix(a.moisture,b.moisture,t),mix(a.exposure,b.exposure,t),mix(a.valley,b.valley,t)};
 }
+// Tunnels: two noise fields whose zero crossings meet. A cell is carved where
+// both are near zero, which gives winding passages instead of round rooms.
+// The band keeps carving below the surface skin so entrances stay rare, and
+// PlantReach is how far a blade or flower can write above its root.
+constexpr float CaveDepth=24.f, CaveStart=.5f, CaveRadius2=.012f, PlantReach=8.f;
 struct Lattice {
     Field f[5][5][5];
     uint32_t sample(Vec start,uint32_t seed,bool reuseLeft,float h) {
@@ -33,7 +38,7 @@ struct Lattice {
                 high=std::max(high,f[z][y][x].distance);
             }
         }
-        if(high< -4) return Rock;
+        if(high< -CaveDepth) return Rock;
         if(low>0 && h>28*GroupSize) return Air;
         if(low>0 && h< -30*GroupSize) return Ocean;
         for(int z=0;z<=4;z+=2) for(int y=0;y<=4;y+=2) for(int x:{1,3})
@@ -62,7 +67,7 @@ Material terrain(Field f,float level) {
     return soil==Snow && height>60 ? Stone : Earth;
 }
 
-uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start) {
+uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,uint32_t seed) {
     float low=1e5f,high=-1e5f;
     for(int z=k;z<=k+1;z++) for(int y=j;y<=j+1;y++) for(int x=i;x<=i+1;x++) {
         const float d=lat.f[z][y][x].distance;
@@ -70,11 +75,26 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start) 
         high=std::max(high,d);
     }
     // Trilinear interpolation cannot overshoot the corner extrema.
-    if(high < -4) return Rock;
+    if(high < -CaveDepth) return Rock;
     const Vec centre=start+Vec{4,4,4}*GroupSize;
     const float h=length(centre)-Sea;
     if(low>0 && h>8*GroupSize) return Air;
     if(low>0 && h< -9*GroupSize) return Ocean;
+
+    // The cave field lives on the brick's own one-unit lattice. Interpolating
+    // it keeps carving at cell resolution for a quarter of the noise work.
+    // Band cells have a distance between -CaveDepth and -CaveStart, so the
+    // brick needs both a deep enough and a shallow enough corner.
+    // The cave field lives on the brick's own two-unit lattice. The noise
+    // period is nineteen units and more, so this still oversamples it ten
+    // times, and interpolating keeps carving at cell resolution.
+    const bool band=low<-CaveStart && high>-CaveDepth;
+    float cave[3][3][3];
+    if(band) for(int z=0;z<3;++z) for(int y=0;y<3;++y) for(int x=0;x<3;++x) {
+        const Vec p=start+Vec{float(x*2),float(y*2),float(z*2)};
+        const float a=noise(p/23.f,seed+101), b=noise(p/19.f,seed+103);
+        cave[z][y][x]=a*a+b*b;
+    }
 
     Brick b;
     uint64_t used=0;
@@ -90,27 +110,38 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start) 
                 Field f=blend(left,right,(x+.5f)*.125f);
                 float px=start.x+(x+.5f)*GroupSize;
                 Material m=terrain(f,std::sqrt(px*px+py*py+pz*pz)-Sea);
+                const float depth=-f.distance;
+                if(band && depth>CaveStart && depth<CaveDepth && fixture(m)) {
+                    const float cu=(x+.5f)*.25f, cv=(y+.5f)*.25f, cw=(z+.5f)*.25f;
+                    const int xi=std::min(1,int(cu)), yi=std::min(1,int(cv)), zi=std::min(1,int(cw));
+                    const float fx=cu-xi, fy=cv-yi, fz=cw-zi;
+                    auto at=[&](int dz,int dy,int dx) { return cave[zi+dz][yi+dy][xi+dx]; };
+                    const float c00=mix(at(0,0,0),at(0,0,1),fx), c10=mix(at(0,1,0),at(0,1,1),fx);
+                    const float c01=mix(at(1,0,0),at(1,0,1),fx), c11=mix(at(1,1,0),at(1,1,1),fx);
+                    if(mix(mix(c00,c10,fy),mix(c01,c11,fy),fz)<CaveRadius2) m=Air;
+                }
                 b.cell[x+8*y+64*z]=m;
                 used|=uint64_t(1)<<m;
             }
         }
     }
     if(std::has_single_bit(used)) return std::countr_zero(used);
-    // Closed rock and water cannot receive vegetation. Pack them at source
-    // instead of retaining a full-resolution copy until all plants are placed.
+    // Plants write only into air, and only near the surface. Everything else
+    // packs at source: unpacking it later would orphan its atlas entry.
     constexpr auto plantMask=[] {
-        uint64_t mask=1ull<<Air;
+        uint64_t mask=0;
         for(int i=1;i<Count;++i) if(grassland(Material(i))) mask|=1ull<<i;
         return mask;
     }();
-    if(!(used&plantMask)) return encodeBrick(b,used,out.atlas);
+    const bool plantable=(used&plantMask) || ((used&(1ull<<Air)) && high>-PlantReach);
+    if(!plantable) return encodeBrick(b,used,out.atlas);
     out.bricks.push_back(b);
     return Link + uint32_t(out.bricks.size()-1);
 }
 
 uint32_t bakeChunk(Storage& out,Vec start,uint32_t seed,Lattice& lat,bool& adjacent) {
     float h=length(start+Vec{16,16,16}*GroupSize)-Sea;
-    if(h>MaxLand+28*GroupSize || h<MinLand-28*GroupSize-4) {
+    if(h>MaxLand+28*GroupSize || h<MinLand-28*GroupSize-4-CaveDepth) {
         adjacent=false;
         return h>0 ? Air : Rock;
     }
@@ -120,7 +151,7 @@ uint32_t bakeChunk(Storage& out,Vec start,uint32_t seed,Lattice& lat,bool& adjac
     Page page;
     uint32_t all=255,any=0;
     for(int k=0;k<4;k++) for(int j=0;j<4;j++) for(int i=0;i<4;i++) {
-        uint32_t b=bakeBrick(out,lat,i,j,k,start+Vec{float(i*8),float(j*8),float(k*8)}*GroupSize);
+        uint32_t b=bakeBrick(out,lat,i,j,k,start+Vec{float(i*8),float(j*8),float(k*8)}*GroupSize,seed);
         page.ref[i+4*j+16*k]=b;
         all&=b; any|=b;
     }
