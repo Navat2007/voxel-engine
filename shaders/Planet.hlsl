@@ -6,7 +6,8 @@ cbuffer Camera : register(b0) {
     float3 right; float tanHalfFov;
     float3 up; float weight;
     float3 sun; float radius;
-    float2 jitter; float2 reserved;
+    float2 jitter; float time; float cloud;
+    float rain; float snow; float haze; float reserved;
 };
 Buffer<uint> chunks : register(t0);
 Buffer<uint> pages : register(t1);
@@ -77,6 +78,17 @@ float random3(int3 p) {
     h=(h^(h>>16))*0x7feb352du;
     h=(h^(h>>15))*0x846ca68bu;
     return (h^(h>>16))*(1./4294967296.);
+}
+// Smooth value noise for clouds and precipitation. The voxel path uses its own
+// random3 hash, so this shares the same look without touching the storage.
+float vnoise(float3 p) {
+    float3 i=floor(p), f=p-i;
+    f=f*f*(3.-2.*f);
+    float a=random3(int3(i)), b=random3(int3(i)+int3(1,0,0));
+    float c=random3(int3(i)+int3(0,1,0)), d=random3(int3(i)+int3(1,1,0));
+    float e=random3(int3(i)+int3(0,0,1)), g=random3(int3(i)+int3(1,0,1));
+    float h=random3(int3(i)+int3(0,1,1)), k=random3(int3(i)+int3(1,1,1));
+    return lerp(lerp(lerp(a,b,f.x),lerp(c,d,f.x),f.y),lerp(lerp(e,g,f.x),lerp(h,k,f.x),f.y),f.z);
 }
 uint topIndex(uint3 p) {
     uint3 q=p>>5;
@@ -385,7 +397,8 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
         float band=sin(length(pos)*.47 + sin(dot(pos,float3(.064,.021,.037))));
         tint*=1+band*(m==28 ? .055 : .09);
     }
-    float3 albedo=tint*tint*(liquid ? .94+.12*noise : grains);
+    // Rain darkens the ground it lands on.
+    float3 albedo=tint*tint*(liquid ? .94+.12*noise : grains*(1.-.22*rain));
     float altitude=dot(n,sun);
     float day=smoothstep(-.17,.23,altitude);
     float lambert=saturate(dot(sun,face));
@@ -429,7 +442,8 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     }
     float horizon=1-saturate(dot(-dir,n));
     float3 air=lerp(float3(.018,.056,.145),float3(.21,.59,1.04),day);
-    float fog=1-exp(-distance*distance*.000008);
+    air=lerp(air,float3(.42,.45,.48)*(.25+.75*day),haze*.6);
+    float fog=1-exp(-distance*distance*(.000008+haze*.00006));
     float backLight=pow(saturate(dot(dir,sun)),6)*day;
     air=lerp(air,float3(1.45,.99,.49),.8*backLight);
     color=lerp(color,air,nearGround*fog*.59*sky);
@@ -463,6 +477,40 @@ float4 traceScene(float4 pixel,bool coverage) {
     else {
         float dist=start+hit.distance;
         color=shade(hit,eye+dir*dist,dir,dist,nearGround);
+    }
+    // Clouds sit on a shell above the terrain. The ray meets it once, so one
+    // noise lookup per pixel is enough and the cost stays flat.
+    const float tScene=hit.material ? start+hit.distance : 1.e9;
+    const float Rc=radius+150.;
+    const float bq=dot(eye,dir), cq=dot(eye,eye)-Rc*Rc, disc=bq*bq-cq;
+    const float tCloud=-bq+sqrt(max(disc,0.));
+    if(disc>0. && tCloud<tScene && cloud>.01) {
+        const float3 p=(eye+dir*tCloud)/260.+float3(time*.012,0.,time*.007);
+        const float n=vnoise(p)*.65+vnoise(p*2.3)*.35;
+        const float cover=smoothstep(1.-cloud,1.-cloud+.35,n);
+        const float lit=smoothstep(-.24,.28,dot(normalize(eye),sun));
+        const float3 tone=lerp(float3(.26,.29,.34),float3(1.22,1.19,1.15),saturate(lit*(1.-cloud*.55)));
+        color=lerp(color,tone,cover*.85);
+    }
+    // Precipitation is drawn in screen space. The CPU zeroes it when a ray
+    // upward from the camera hits a roof, so it never falls inside a cave.
+    if(rain>.01 || snow>.01) {
+        float drops=0.;
+        if(rain>.01) {
+            const float2 p=pixel.xy*float2(.09,.018)+float2(0.,time*6.);
+            const float2 cell=floor(p), f=frac(p);
+            const float h=random3(int3(cell,7));
+            const float x=abs(f.x-.5-(h-.5)*.5);
+            drops+=(1.-smoothstep(0.,.05,x))*smoothstep(0.,.3,f.y)*(1.-smoothstep(.6,1.,f.y))*step(.5,h)*rain;
+        }
+        if(snow>.01) {
+            const float2 p=pixel.xy*.07+float2(sin(time*.3+pixel.y*.01)*.6,time*1.1);
+            const float2 cell=floor(p), f=frac(p);
+            const float h=random3(int3(cell,17));
+            const float2 o=float2(h,random3(int3(cell,19)))-.5;
+            drops+=(1.-smoothstep(.04,.18,length(f-.5-o*.5)))*step(.45,h)*snow;
+        }
+        color=lerp(color,float3(.72,.78,.86),saturate(drops)*.6);
     }
     float2 vignette=uv*.57;
     color*=1-.15*dot(vignette,vignette);

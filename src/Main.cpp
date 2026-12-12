@@ -62,6 +62,10 @@ Options parse(int count,wchar_t** args) {
     return o;
 }
 
+// Cold biomes turn the automatic rain into snow.
+bool coldBiome(Biome b) {
+    return b==Biome::Tundra || b==Biome::Snow || b==Biome::Alpine || b==Biome::Taiga;
+}
 struct Controls {
     Camera& camera;
     struct Action { Tool tool; int x,y; };
@@ -70,6 +74,8 @@ struct Controls {
     bool dragging=false,look=false,changed=true,moved=false,paused=false,wind=true,cycle=true;
     float timeOfDay=.5f;
     Vec lastSun=sunlight();
+    Sky sky=Sky::Auto;
+    Weather lastSky{};
     bool keys[256]{};
     explicit Controls(Camera& cam):camera(cam) {}
     void tick(float dt) {
@@ -128,6 +134,7 @@ LRESULT CALLBACK events(HWND hwnd,UINT message,WPARAM key,LPARAM data) {
             if(key=='P') ctl.paused=!ctl.paused;
             if(key=='V') ctl.wind=!ctl.wind;
             if(key=='N') ctl.cycle=!ctl.cycle;
+            if(key=='G') ctl.sky=Sky((int(ctl.sky)+1)%int(Sky::Count));
             if(key==VK_OEM_4) ctl.timeOfDay-=1.f/24;
             if(key==VK_OEM_6) ctl.timeOfDay+=1.f/24;
             ctl.keys[key]=true;
@@ -195,6 +202,7 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
     int previousTitle=-1;
     ShowWindow(window,SW_SHOW);
     auto previous=Clock::now();
+    float weatherClock=0;
     unsigned samples=0;
     for(;;) {
         MSG msg{};
@@ -220,14 +228,24 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
         input.camera.setTime(input.timeOfDay);
         const Vec sun=sunAt(input.timeOfDay);
         if(dot(sun,input.lastSun)<.99999f) { input.lastSun=sun; input.changed=true; }
+        weatherClock+=real;
         auto local=input.camera.currentBiome(world);
+        Weather sky=weather(input.sky,weatherClock);
+        if(input.sky==Sky::Auto && coldBiome(local)) { sky.snow=sky.rain; sky.rain=0; }
+        if(std::abs(sky.cloud-input.lastSky.cloud)>.02f || std::abs(sky.rain-input.lastSky.rain)>.02f
+                || std::abs(sky.haze-input.lastSky.haze)>.02f) {
+            input.lastSky=sky;
+            input.changed=true;
+        }
         const int minutes=int(input.timeOfDay*1440);
-        int title=(input.wind?windTitle:0)|(input.paused?pauseTitle:0)|(int(local)<<2)|((minutes/15)<<8);
+        int title=(input.wind?windTitle:0)|(input.paused?pauseTitle:0)|(int(local)<<2)
+                 |((minutes/15)<<8)|(int(input.sky)<<16);
         if(title!=previousTitle) {
             wchar_t clock[8]{};
             std::swprintf(clock,8,L"%02d:%02d",minutes/60,minutes%60);
             std::wstring name=L"Воксельная планета  /  "+std::to_wstring(world.seed)+
-                L"  /  "+Biomes[size_t(local)].name+L"  /  "+clock+L"     B  Следующий биом";
+                L"  /  "+Biomes[size_t(local)].name+L"  /  "+clock+L"  /  "+SkyNames[int(input.sky)]+
+                L"     B  Следующий биом     G  Погода";
             if(input.paused) name+=L"     Физика на паузе (P)";
             name+=input.wind ? L"     Ветер включён (V)" : L"     Штиль (V)";
             name+=L"     ЛКМ  Копать     Ctrl+ЛКМ  1 воксель     ПКМ  Вода     СКМ  Порыв     Пробел  Поляна";
@@ -235,6 +253,10 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
             previousTitle=title;
         }
         Frame frame=input.camera.frame(world);
+        // Precipitation must not fall inside a cave: one CPU ray upward tells
+        // whether the camera has a roof.
+        if(physics.pick(frame.eye,unit(frame.eye),true)) { sky.rain=0; sky.snow=0; }
+        renderer.environment(sky,weatherClock);
         physics.wind(input.wind);
         if(!input.paused) {
             for(auto action:input.actions) {
@@ -254,7 +276,8 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
             }
         } else elapsed=0;
         input.actions.clear();
-        bool running=!input.paused && physics.awake();
+        // Falling precipitation animates every frame, so it keeps the loop awake.
+        bool running=!input.paused && (physics.awake() || sky.rain>.01f || sky.snow>.01f);
         if(input.changed) { samples=0; input.changed=false; }
         if(samples>=(running ? 2u : Samples)) {
             // A moving sun wakes the loop often enough to keep the sky current.

@@ -47,6 +47,8 @@ class Renderer {
     ComPtr<ID3D11ShaderResourceView> patchView;
     UINT width{}, height{};
     std::wstring gpu;
+    Weather env{};
+    float clock{};
     double mapMs{};
     bool firstFrame=true;
     void extend(Array& dst,const void* src,size_t bytes,UINT reserve,
@@ -57,6 +59,7 @@ class Renderer {
 public:
     Renderer(HWND hwnd,const World& world,const fs::path& shader);
     const std::wstring& adapter() const { return gpu; }
+    void environment(Weather w,float seconds) { env=w; clock=seconds; }
     void resize(UINT w,UINT h);
     void draw(Frame camera,unsigned sample);
     size_t sync(const World& world,Changes& changes);
