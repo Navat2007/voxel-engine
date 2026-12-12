@@ -181,6 +181,30 @@ static void diagonal() {
     VERIFY(w.fineAt(543,544,0)==Stone || w.fineAt(544,543,0)==Stone);
 }
 
+static void blast() {
+    World w;
+    // The block reaches below the support radius of the cut, so the ring left
+    // around the crater stays attached instead of dropping as one fragment.
+    box(w,{-34,740,-34},{34,800,34},Rock);
+    Physics p(w);
+    auto count=[&] {
+        unsigned n=0;
+        for(int z=-34;z<=34;z++) for(int y=740;y<=800;y++) for(int x=-34;x<=34;x++) n+=w.fineAt(x,y,z)!=Air;
+        return n;
+    };
+    const unsigned before=count();
+    VERIFY(p.interact(Tool::Blast,centreOf(0,814,0),{0,-1,0}));
+    const unsigned after=count();
+    VERIFY(before-after>50000);
+    VERIFY(p.falling()>0);
+    const size_t bodies=p.falling();
+    VERIFY(before-after>50000);
+    VERIFY(bodies>0);
+    for(int i=0;i<120;i++) p.step({0,1400,0});
+    // Debris thrown past the block keeps falling: there is no ground under it.
+    std::printf("blast: %u cells removed, %zu bodies, %u landed\n",before-after,bodies,p.motion.landed);
+    VERIFY(p.motion.landed>0);
+}
 static void ocean(World& w) {
     Physics p(w);
     Random random{57};
@@ -260,6 +284,6 @@ static void grass() {
 }
 
 int main() {
-    try { subdivision(); fineGrid(); radial(); liquid(); collapse(); diagonal(); submerged(); grass(); std::puts("PHYSICS PASS"); return 0; }
+    try { subdivision(); fineGrid(); radial(); liquid(); collapse(); diagonal(); submerged(); blast(); grass(); std::puts("PHYSICS PASS"); return 0; }
     catch(const std::exception& e) { std::fprintf(stderr,"FAIL: %s\n",e.what());return 1; }
 }

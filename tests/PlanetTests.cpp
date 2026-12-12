@@ -144,21 +144,24 @@ static void caves(const World& w) {
     // Share of air in the first 24 units under the surface. Guards against a
     // threshold that carves nothing and against one that hollows the planet.
     Random rng{733};
-    unsigned air=0,solid=0;
+    unsigned air=0,solid=0,lake=0;
     for(int i=0;i<3000;++i) {
         Vec n=unit(rng.ball());
         Material soil;
         const float r=w.floorRadius(n,&soil);
-        if(soil==Air) continue;
+        // Only land: under the sea the same samples would be ocean water.
+        if(soil==Air || water(soil)) continue;
         for(float d=1.f;d<=24.f;d+=.5f) {
             const Material m=w.at(n*(r-d));
             if(m==Air) ++air;
-            else if(ground(m) && !water(m)) ++solid;
+            else if(water(m)) ++lake;
+            else if(ground(m)) ++solid;
         }
     }
-    const double share=100.*air/(air+solid);
+    const double share=100.*air/(air+solid+lake);
     CHECK(share>.5 && share<25);
-    std::printf("caves: %.1f%% of the first 24 units under the surface is air, %u samples\n",share,air+solid);
+    CHECK(lake>0);
+    std::printf("caves: %.1f%% air, %u lake cells of %u samples under the surface\n",share,lake,air+solid+lake);
 }
 static void survey(const World& w) {
     std::array<unsigned,BiomeCount> count{};

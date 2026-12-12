@@ -26,7 +26,7 @@ using CellSet=std::unordered_set<Cell,CellHash>;
 inline constexpr Cell Neighbours[]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
 inline constexpr float StepSeconds=1.f/30;
 inline constexpr float HalfFovTangent=.515f;
-enum class Tool { Dig, Pour, Gust, Chip };
+enum class Tool { Dig, Pour, Gust, Chip, Blast };
 
 struct Motion {
     unsigned loose{}, detached{}, landed{}, transfers{}, crushed{}, bent{};

@@ -40,11 +40,13 @@ std::optional<Cell> Physics::pick(Vec origin,Vec direction,bool throughWater) co
 }
 
 bool Physics::interact(Tool tool,Vec origin,Vec dir) {
-    auto hit=pick(origin,dir,tool==Tool::Dig || tool==Tool::Chip);
+    auto hit=pick(origin,dir,tool!=Tool::Pour && tool!=Tool::Gust);
     if(!hit) return false;
     Vec p=hit->center();
     if(tool==Tool::Chip) return excavate(p,.45f*VoxelSize)>0;
     if(tool==Tool::Dig) return excavate(p,2.1f)>0;
+    // A blast takes a sphere of 34 cells and throws the debris wider.
+    if(tool==Tool::Blast) return excavate(p,3.4f)>0;
     if(tool==Tool::Pour) return pour(p+unit(p)*3.1f,1.30f)>0;
     gustCentre=p;
     gustTime=65;

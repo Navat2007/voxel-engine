@@ -70,7 +70,7 @@ struct Controls {
     Camera& camera;
     struct Action { Tool tool; int x,y; };
     std::vector<Action> actions;
-    int x{},y{};
+    int x{},y{},mx{},my{};
     bool dragging=false,look=false,changed=true,moved=false,paused=false,wind=true,cycle=true;
     float timeOfDay=.5f;
     Vec lastSun=sunlight();
@@ -135,6 +135,7 @@ LRESULT CALLBACK events(HWND hwnd,UINT message,WPARAM key,LPARAM data) {
             if(key=='V') ctl.wind=!ctl.wind;
             if(key=='N') ctl.cycle=!ctl.cycle;
             if(key=='G') ctl.sky=Sky((int(ctl.sky)+1)%int(Sky::Count));
+            if(key=='X' && !ctl.paused) ctl.actions.push_back({Tool::Blast,ctl.mx,ctl.my});
             if(key==VK_OEM_4) ctl.timeOfDay-=1.f/24;
             if(key==VK_OEM_6) ctl.timeOfDay+=1.f/24;
             ctl.keys[key]=true;
@@ -157,6 +158,7 @@ LRESULT CALLBACK events(HWND hwnd,UINT message,WPARAM key,LPARAM data) {
         if(!ctl.paused) ctl.actions.push_back({Tool::Gust,GET_X_LPARAM(data),GET_Y_LPARAM(data)});
         return 0;
     case WM_MOUSEMOVE:
+        ctl.mx=GET_X_LPARAM(data); ctl.my=GET_Y_LPARAM(data);
         if(ctl.dragging) {
             int x=GET_X_LPARAM(data),y=GET_Y_LPARAM(data);
             float dx=float(x-ctl.x),dy=float(y-ctl.y);

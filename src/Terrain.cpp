@@ -17,7 +17,7 @@ Field blend(Field a,Field b,float t) {
 // both are near zero, which gives winding passages instead of round rooms.
 // The band keeps carving below the surface skin so entrances stay rare, and
 // PlantReach is how far a blade or flower can write above its root.
-constexpr float CaveDepth=24.f, CaveStart=.5f, CaveRadius2=.012f, PlantReach=8.f;
+constexpr float CaveDepth=24.f, CaveStart=.5f, CaveRadius2=.012f, PlantReach=8.f, CaveLakeDepth=14.f;
 struct Lattice {
     Field f[5][5][5];
     uint32_t sample(Vec start,uint32_t seed,bool reuseLeft,float h) {
@@ -109,7 +109,8 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
             for(int x=0;x<8;++x) {
                 Field f=blend(left,right,(x+.5f)*.125f);
                 float px=start.x+(x+.5f)*GroupSize;
-                Material m=terrain(f,std::sqrt(px*px+py*py+pz*pz)-Sea);
+                const float level=std::sqrt(px*px+py*py+pz*pz)-Sea;
+                Material m=terrain(f,level);
                 const float depth=-f.distance;
                 if(band && depth>CaveStart && depth<CaveDepth && fixture(m)) {
                     const float cu=(x+.5f)*.25f, cv=(y+.5f)*.25f, cw=(z+.5f)*.25f;
@@ -118,7 +119,9 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
                     auto at=[&](int dz,int dy,int dx) { return cave[zi+dz][yi+dy][xi+dx]; };
                     const float c00=mix(at(0,0,0),at(0,0,1),fx), c10=mix(at(0,1,0),at(0,1,1),fx);
                     const float c01=mix(at(1,0,0),at(1,0,1),fx), c11=mix(at(1,1,0),at(1,1,1),fx);
-                    if(mix(mix(c00,c10,fy),mix(c01,c11,fy),fz)<CaveRadius2) m=Air;
+                    // Deep enough below sea level the cave holds water.
+                    if(mix(mix(c00,c10,fy),mix(c01,c11,fy),fz)<CaveRadius2)
+                        m=level<-1.f && depth>CaveLakeDepth ? Lagoon : Air;
                 }
                 b.cell[x+8*y+64*z]=m;
                 used|=uint64_t(1)<<m;
