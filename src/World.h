@@ -17,7 +17,7 @@ inline Vec groupCentre(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*GroupS
 constexpr int Sub=5, Density=GroupDensity*Sub, FineHalf=Half*Sub;
 constexpr float VoxelSize=1.f/Density;
 constexpr int SeaCells=int(Sea*Density);
-constexpr float DetailDistance=150.f;
+constexpr float DetailDistance=400.f;
 static_assert(Density==10 && FineHalf==20480);
 inline int voxel(float world) { return cell(world*Density); }
 inline Vec centreOf(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*VoxelSize; }
