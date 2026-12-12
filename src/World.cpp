@@ -159,6 +159,10 @@ uint64_t World::fingerprint() const {
         }
     };
     add(chunks); add(pages); add(atlas); add(bricks); add(fineLinks); add(tiles);
+    // Plants decide where the camera can stand and what a dig uncovers, so the
+    // thread-count comparison has to see them as well.
+    add(blades); add(firstBlade); add(flowers); add(flowerCells);
+    for(uint32_t v : {treeCount,flowerCount,staticCount}) h=(h^v)*1099511628211ULL;
     return h;
 }
 

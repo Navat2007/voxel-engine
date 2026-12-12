@@ -2,6 +2,7 @@
 #include "Physics.h"
 #include "PhysicsCheck.h"
 
+#include <psapi.h>
 #include <shellapi.h>
 #include <windowsx.h>
 #include <chrono>
@@ -276,6 +277,11 @@ void inspect(const Options& opts,Renderer& renderer,Camera& camera,World& w,doub
     char nameUtf8[512]{};
     WideCharToMultiByte(CP_UTF8,0,renderer.adapter().c_str(),-1,nameUtf8,sizeof(nameUtf8),nullptr,nullptr);
     log<<"GPU: "<<nameUtf8<<" "<<opts.width<<"x"<<opts.height<<"\n";
+    // The reported grid size is the packed result. Generation holds every
+    // brick unpacked, so the peak is several times larger and worth reporting.
+    PROCESS_MEMORY_COUNTERS memory{sizeof(memory)};
+    if(K32GetProcessMemoryInfo(GetCurrentProcess(),&memory,sizeof(memory)))
+        log<<"peak_MiB="<<double(memory.PeakWorkingSetSize)/1048576.<<"\n";
     log<<"seed="<<w.seed<<" version="<<GeneratorVersion<<" generator_ms="<<elapsed
        <<" data_MiB="<<w.bytes()/1048576.<<" pages="<<w.pages.size()<<" bricks="<<w.staticCount
        <<" voxel_size="<<VoxelSize<<" radius_cells="<<int(Sea*Density)
