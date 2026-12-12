@@ -133,6 +133,8 @@ struct World : Storage {
     void unpack(uint32_t ref,Brick& out) const;
     void compress(unsigned workers);
     bool set(int x, int y, int z, Material m, Changes* dirty=nullptr,bool temporary=false);
+    // Same as at()==Air followed by set(), in one traversal of the hierarchy.
+    bool grow(int x,int y,int z,Material m);
     void releasePoses(Changes& dirty);
     uint32_t word(uint32_t key) const;
     float floorRadius(Vec normal,Material* surface=nullptr) const;

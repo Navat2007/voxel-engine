@@ -70,6 +70,25 @@ bool World::set(int x,int y,int z, Material m,Changes* dirty,bool temporary) {
     if(dirty) dirty->words.push_back(Changes::BrickBit+index/4);
     return true;
 }
+// Plants write one cell at a time into air, which is the hottest path of
+// generation. Reading the cell and then writing it walks the hierarchy twice.
+bool World::grow(int x,int y,int z,Material m) {
+    if(m>=Count || !inside(x,y,z)) return false;
+    Address a(x+Half,y+Half,z+Half);
+    uint32_t c=chunks[a.chunk];
+    uint32_t ref=c<Link ? c : pages[c-Link].ref[a.page];
+    uint32_t raw;
+    if(ref<Link) raw=ref;
+    else if(ref>=Packed) raw=sample(ref,a.voxel);
+    else raw=bricks[ref-Link].cell[a.voxel];
+    // A divided cell whose coarse material is air reads as air but must not
+    // be written, exactly as at() followed by set() would refuse it.
+    if(raw!=Air) return false;
+    auto index=writable(x,y,z,nullptr,false);
+    bricks[index/512].cell[index%512]=m;
+    return true;
+}
+
 uint32_t World::writable(int x,int y,int z,Changes* dirty,bool temporary) {
     Address a(x+Half,y+Half,z+Half);
     auto& c = chunks[a.chunk];

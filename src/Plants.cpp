@@ -263,7 +263,7 @@ namespace {
 void wildflower(World& w,Vec p,Vec n,uint32_t h,Material petals) {
     Flower flower{int16_t(groupIndex(p.x)),int16_t(groupIndex(p.y)),int16_t(groupIndex(p.z)),0,uint32_t(w.flowerCells.size())};
     auto place=[&](int x,int y,int z,Material m) {
-        if(w.at(x,y,z)!=Air || !w.set(x,y,z,m)) return;
+        if(!w.grow(x,y,z,m)) return;
         w.flowerCells.push_back({int8_t(x-flower.x),int8_t(y-flower.y),int8_t(z-flower.z),m});
         ++flower.count;
     };
@@ -329,7 +329,7 @@ void grass(World& w,const Shoot& shoot) {
         unsigned bit=1;
         for(float t=RootHeight;t<=height && bit<=UINT16_MAX;t+=StemStep,bit<<=1) {
             Vec q=path.point(t);
-            if(w.at(q)==Air && w.set(groupIndex(q.x),groupIndex(q.y),groupIndex(q.z),m)) blade.mask|=uint16_t(bit);
+            if(w.grow(groupIndex(q.x),groupIndex(q.y),groupIndex(q.z),m)) blade.mask|=uint16_t(bit);
         }
         if(blade.mask) w.blades.push_back(blade);
     }
