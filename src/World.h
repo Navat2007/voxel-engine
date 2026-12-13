@@ -180,6 +180,8 @@ struct Interest { uint32_t chunk; uint8_t players; };
 std::vector<Interest> interests(std::span<const Vec> positions, int range);
 struct GenerationStats {
     double terrainMs{}, mergeMs{}, treesMs{}, grassMs{}, packingMs{};
+    // Blocks kept writable for plants, measured before the final packing.
+    size_t bricks{};
 };
 World generate(uint32_t seed,unsigned workers=0,GenerationStats* stats=nullptr);
 void scatterTrees(World& world,unsigned workers);

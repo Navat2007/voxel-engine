@@ -330,7 +330,8 @@ void inspect(const Options& opts,Renderer& renderer,Camera& camera,World& w,doub
        <<" packed_MiB="<<w.atlas.size()*sizeof(uint32_t)/1048576.
        <<" trees="<<w.treeCount<<" flowers="<<w.flowerCount<<" radius="<<Sea<<"\n";
     log<<"terrain_ms="<<timing.terrainMs<<" merge_ms="<<timing.mergeMs<<" trees_ms="<<timing.treesMs
-       <<" grass_ms="<<timing.grassMs<<" packing_ms="<<timing.packingMs<<"\n";
+       <<" grass_ms="<<timing.grassMs<<" packing_ms="<<timing.packingMs
+       <<" writable_blocks="<<timing.bricks<<"\n";
     log<<"start="<<(opts.start==View::Meadow ? "surface" : "orbit")
        <<" altitude="<<camera.altitude()<<" biome="<<Biomes[size_t(camera.currentBiome(w))].id<<"\n";
     if(opts.benchmark) {

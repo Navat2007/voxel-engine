@@ -144,24 +144,64 @@ static void caves(const World& w) {
     // Share of air in the first 24 units under the surface. Guards against a
     // threshold that carves nothing and against one that hollows the planet.
     Random rng{733};
-    unsigned air=0,solid=0,lake=0;
+    unsigned air=0,solid=0,lake=0,fern=0,shallow=0,shallowCarved=0,deep=0,deepCarved=0;
+    float worst=0.f;
+    std::array<unsigned,Count> walls{};
     for(int i=0;i<3000;++i) {
         Vec n=unit(rng.ball());
         Material soil;
         const float r=w.floorRadius(n,&soil);
         // Only land: under the sea the same samples would be ocean water.
         if(soil==Air || water(soil)) continue;
+        // Depth comes from the climate surface, the field the generator carves
+        // by: floorRadius reports the top of a boulder as often as the ground.
+        const float top=Sea+climate(n*Sea,w.seed).height;
         for(float d=1.f;d<=24.f;d+=.5f) {
-            const Material m=w.at(n*(r-d));
+            const Vec p=n*(r-d);
+            const Material m=w.at(p);
+            const float depth=top-length(p);
             if(m==Air) ++air;
             else if(water(m)) ++lake;
-            else if(ground(m)) ++solid;
+            else if(ground(m)) {
+                ++solid;
+                if(depth>=5.f && depth<=12.f) ++walls[m];
+                // Soil and climate walls stop at twelve units: below that the
+                // rock is bare, ore veins aside.
+                if(m!=Rock && !(m>=Coal && m<=Crystal)) worst=std::max(worst,depth);
+            } else if(m==Fern) {
+                // The floor lies where the local vertical leans: the same
+                // rule the generator uses, so a floating fern fails here.
+                ++fern;
+                const Vec up=unit(p);
+                int step[3];
+                for(int a=0;a<3;++a) {
+                    const float lean=a==0 ? up.x : a==1 ? up.y : up.z;
+                    step[a]=std::abs(lean)>.33f ? (lean>0 ? -1 : 1) : 0;
+                }
+                CHECK(fixture(w.at(groupIndex(p.x)+step[0],groupIndex(p.y)+step[1],groupIndex(p.z)+step[2])));
+            }
+            if(depth>=1.f && depth<=24.f) {
+                const bool below=depth>12.f;
+                (below ? deep : shallow)++;
+                (below ? deepCarved : shallowCarved)+=m==Air||water(m)||herb(m);
+            }
         }
     }
     const double share=100.*air/(air+solid+lake);
+    const double shallowShare=100.*shallowCarved/shallow, deepShare=100.*deepCarved/deep;
     CHECK(share>.5 && share<25);
-    CHECK(lake>0);
-    std::printf("caves: %.1f%% air, %u lake cells of %u samples under the surface\n",share,lake,air+solid+lake);
+    CHECK(lake>0 && lake<(air+solid+lake)/50);
+    // Passages widen with depth, so the deep half holds more carved space. Most
+    // of it is flooded: lakes only start fourteen units down.
+    CHECK(deepShare>shallowShare*1.1);
+    // Wall material follows the climate between five and twelve units down.
+    CHECK(walls[Earth]>0 && walls[Moss]>0 && walls[Stone]>0 && walls[Sand]>0);
+    // The climate lattice is coarser than the cells, so twelve units of rule
+    // show up as at most fifteen and a half of measured depth.
+    CHECK(worst<16.f);
+    CHECK(fern>0);
+    std::printf("caves: %.1f%% air, %u lake cells of %u samples under the surface, carved shallow %.2f%% deep %.2f%%, ferns %u, deepest soil %.2f\n",
+                share,lake,air+solid+lake,shallowShare,deepShare,fern,worst);
 }
 static void ores(const World& w) {
     // Veins live below the surface skin, and a vein never mixes two metals.
@@ -265,11 +305,11 @@ static uint64_t testPlanet(unsigned workers) {
     auto w=generate(DefaultSeed,workers,&stats);
     double ms=duration<double,std::milli>(steady_clock::now()-start).count();
     auto hash=w.fingerprint();
-    std::printf("workers=%u %.1f ms %.2f MiB, %zu pages, %zu bricks, %u trees %u flowers, hash=%016llx\n",
-        workers,ms,w.bytes()/1048576.,w.pages.size(),size_t(w.staticCount),w.treeCount,w.flowerCount,
+    std::printf("workers=%u %.1f ms %.2f MiB, %zu pages, %zu bricks, %u trees %u flowers %zu blades, hash=%016llx\n",
+        workers,ms,w.bytes()/1048576.,w.pages.size(),size_t(w.staticCount),w.treeCount,w.flowerCount,w.blades.size(),
         static_cast<unsigned long long>(hash));
-    std::printf("terrain=%.1f merge=%.1f trees=%.1f grass=%.1f packing=%.1f ms\n",
-        stats.terrainMs,stats.mergeMs,stats.treesMs,stats.grassMs,stats.packingMs);
+    std::printf("terrain=%.1f merge=%.1f trees=%.1f grass=%.1f packing=%.1f ms, %zu blocks writable before packing\n",
+        stats.terrainMs,stats.mergeMs,stats.treesMs,stats.grassMs,stats.packingMs,stats.bricks);
     CHECK(w.at(0,0,0)==Rock && w.at(Half-64,Half-64,Half-64)==Air);
     CHECK(w.treeCount>100 && w.flowerCount>100);
     CHECK(w.bytes()<uint64_t(Side)*Side*Side/8);
@@ -290,12 +330,12 @@ static uint64_t testPlanet(unsigned workers) {
         }
     }
     // Plants that root on a mossy cave wall can write into a block packed at
-    // source, and the old atlas entry is then orphaned. The waste is bounded,
-    // and the packing itself stays exact.
+    // source, and the old atlas entry is then orphaned. The references stay
+    // valid and the waste is bounded: a few hundred words of the atlas.
     const size_t orphaned=w.atlas.size()-words;
     std::printf("packing: bricks=%zu mixed=%zu static=%u words=%zu atlas=%zu orphaned=%zu\n",
                 w.bricks.size(),mixed,w.staticCount,words,w.atlas.size(),orphaned);
-    CHECK(w.bricks.empty() && mixed==w.staticCount && words<=w.atlas.size() && orphaned<w.atlas.size()/1000);
+    CHECK(w.bricks.empty() && mixed==w.staticCount && words<=w.atlas.size() && orphaned<w.atlas.size()/10000);
     for (Material m : {Ocean,Lagoon,Sand,Snow,Turf,Bark,Leaf,Grass,Daisy}) CHECK(histogram[m]>0);
     survey(w);
     caves(w);

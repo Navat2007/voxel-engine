@@ -164,13 +164,16 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
         }
     }
     // Ferns take root on the cave floor, where the cell below is solid rock.
+    // Away from the axes the floor lies diagonally: stepping along the dominant
+    // axis alone put ferns on walls up to 55 degrees off the local vertical.
+    // Every axis that leans more than a third of the way down takes part.
     {
         const Vec up=unit(start+Vec{4,4,4}*GroupSize);
-        int axis=std::abs(up.x)>=std::abs(up.y) ? 0 : 1;
-        if(std::abs(up.z)>std::abs(axis==0 ? up.x : up.y)) axis=2;
-        const float along=axis==0 ? up.x : axis==1 ? up.y : up.z;
-        int step[3]={0,0,0};
-        step[axis]=along>0 ? -1 : 1;
+        int step[3];
+        for(int a=0;a<3;++a) {
+            const float lean=a==0 ? up.x : a==1 ? up.y : up.z;
+            step[a]=std::abs(lean)>.33f ? (lean>0 ? -1 : 1) : 0;
+        }
         const int gx=groupIndex(start.x),gy=groupIndex(start.y),gz=groupIndex(start.z);
         for(int c=0;c<512;++c) {
             if(!carved[c]) continue;
@@ -188,12 +191,15 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
     if(uniform) return b.cell[0];
     // Plants write only into air, and only near the surface. Everything else
     // packs at source: unpacking it later would orphan its atlas entry.
+    // A mossy cave wall is the exception, and only where the block itself holds
+    // cave air: moss also covers every solid rock in wet country, and keeping
+    // those blocks writable costs 444 MiB of peak memory for no plant.
     constexpr auto plantMask=[] {
         uint64_t mask=0;
-        for(int i=1;i<Count;++i) if(grassland(Material(i))) mask|=1ull<<i;
+        for(int i=1;i<Count;++i) if(grassland(Material(i)) && Material(i)!=Moss) mask|=1ull<<i;
         return mask;
     }();
-    const bool plantable=(used&plantMask) || ((used&(1ull<<Air)) && high>-PlantReach);
+    const bool plantable=(used&plantMask) || ((used&(1ull<<Air)) && (high>-PlantReach || (used&(1ull<<Moss))));
     if(!plantable) return encodeBrick(b,out.atlas);
     out.bricks.push_back(b);
     return Link + uint32_t(out.bricks.size()-1);
@@ -263,11 +269,12 @@ World generate(uint32_t seed,unsigned workers,GenerationStats* stats) {
     auto trees=Clock::now();
     growPlants(world,workers);
     auto plants=Clock::now();
+    const size_t writable=world.bricks.size();
     world.compress(workers);
     if(stats) {
         using Ms=std::chrono::duration<double,std::milli>;
         *stats={Ms(packed-start).count(),Ms(merged-packed).count(),
-                Ms(trees-merged).count(),Ms(plants-trees).count(),Ms(Clock::now()-plants).count()};
+                Ms(trees-merged).count(),Ms(plants-trees).count(),Ms(Clock::now()-plants).count(),writable};
     }
     return world;
 }
