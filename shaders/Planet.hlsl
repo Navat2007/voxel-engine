@@ -527,8 +527,9 @@ float4 traceScene(float4 pixel,bool coverage) {
     const float3 boxLo=float3(0.,0.,0.), boxHi=float3(float(SIDE),float(SIDE),float(SIDE));
     const float3 tA=(boxLo-boxStart)*inv, tB=(boxHi-boxStart)*inv;
     const float3 tLo=min(tA,tB), tHi=max(tA,tB);
-    const float enter=max(max(tLo.x,tLo.y),max(tLo.z,0));
-    const float leave=min(min(tHi.x,tHi.y),tHi.z);
+    // The slab test runs in group cells while the walk measures world units.
+    const float enter=max(max(tLo.x,tLo.y),max(tLo.z,0))/DENSITY;
+    const float leave=min(min(tHi.x,tHi.y),tHi.z)/DENSITY;
     Hit hit=(Hit)0;
     float start=0;
     [branch] if(delta>0 && leave>enter) {

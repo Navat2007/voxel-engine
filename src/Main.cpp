@@ -412,7 +412,7 @@ int app(const Options& options) {
     GenerationStats timing;
     // A planet that fits the cube keeps its centre at the origin; a larger one
     // puts the window on its surface, under the reference sun.
-    const bool fits=options.radius+MaxLand<Half*GroupSize;
+    const bool fits=fitsWindow(options.radius,{});
     auto world=generate(options.seed,0,&timing,options.radius,fits ? Vec{} : -sunlight()*options.radius);
     double elapsed=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     Camera camera(world);
