@@ -70,6 +70,16 @@ Material terrain(Field f,float level) {
     return soil==Snow && height>60 ? Stone : Earth;
 }
 
+// Cave walls follow the climate and the depth: cold country keeps stone, wet
+// country moss, dry country sand, and below twelve units everything is dark rock.
+Material wallMaterial(const Field& f,float depth) {
+    if(depth>12.f) return Rock;
+    if(f.temperature<-.1f) return Stone;
+    if(f.moisture>.35f) return Moss;
+    if(f.moisture<-.3f) return Sand;
+    return Earth;
+}
+
 uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,uint32_t seed) {
     float low=1e5f,high=-1e5f;
     for(int z=k;z<=k+1;z++) for(int y=j;y<=j+1;y++) for(int x=i;x<=i+1;x++) {
@@ -110,6 +120,7 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
 
     Brick b;
     uint64_t used=0;
+    bool carved[512]{};
     for(int z=0;z<8;++z) {
         const float w=(z+.5f)*.125f;
         auto edge=[&](int a,int t) { return blend(lat.f[k][t][a],lat.f[k+1][t][a],w); };
@@ -122,16 +133,21 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
                 Field f=blend(left,right,(x+.5f)*.125f);
                 float px=start.x+(x+.5f)*GroupSize;
                 const float level=std::sqrt(px*px+py*py+pz*pz)-Sea;
-                Material m=terrain(f,level);
                 const float depth=-f.distance;
+                Material m=terrain(f,level);
+                if(depth>4.f && depth<CaveDepth && m==Rock) m=wallMaterial(f,depth);
                 if(band && depth>CaveStart && depth<CaveDepth && fixture(m)) {
                     const float cu=(x+.5f)*.25f, cv=(y+.5f)*.25f, cw=(z+.5f)*.25f;
                     // Wet country is karst: the same noise carves wider
                     // passages there, dry country keeps them narrow.
                     const float wet=saturate(f.moisture*.5f+.5f);
+                    // Passages widen with depth: the deep levels are halls.
+                    const float wide=1.f+.8f*depth/CaveDepth;
                     // Deep enough below sea level the cave holds water.
-                    if(sample(cave,cu,cv,cw)<CaveRadius2*(.55f+.9f*wet))
+                    if(sample(cave,cu,cv,cw)<CaveRadius2*(.55f+.9f*wet)*wide) {
                         m=level<-1.f && depth>CaveLakeDepth ? Lagoon : Air;
+                        if(m==Air) carved[x+8*y+64*z]=true;
+                    }
                 }
                 if(band && depth>OreDepth && fixture(m)) {
                     const float o=sample(ore,(x+.5f)*.25f,(y+.5f)*.25f,(z+.5f)*.25f);
@@ -145,6 +161,25 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
                 b.cell[x+8*y+64*z]=raw;
                 used|=uint64_t(1)<<m;
             }
+        }
+    }
+    // Ferns take root on the cave floor, where the cell below is solid rock.
+    {
+        const Vec up=unit(start+Vec{4,4,4}*GroupSize);
+        int axis=std::abs(up.x)>=std::abs(up.y) ? 0 : 1;
+        if(std::abs(up.z)>std::abs(axis==0 ? up.x : up.y)) axis=2;
+        const float along=axis==0 ? up.x : axis==1 ? up.y : up.z;
+        int step[3]={0,0,0};
+        step[axis]=along>0 ? -1 : 1;
+        const int gx=groupIndex(start.x),gy=groupIndex(start.y),gz=groupIndex(start.z);
+        for(int c=0;c<512;++c) {
+            if(!carved[c]) continue;
+            const int x=c%8+step[0],y=c/8%8+step[1],z=c/64+step[2];
+            if(x<0||y<0||z<0||x>7||y>7||z>7) continue;
+            if(!fixture(decodeMaterial(b.cell[x+8*y+64*z]))) continue;
+            if((key(gx+c%8,gy+c/8%8,gz+c/64,seed+307)&7)>=2) continue;
+            b.cell[c]=Fern;
+            used|=uint64_t(1)<<Fern;
         }
     }
     // A uniform block is one raw byte, trim included.
