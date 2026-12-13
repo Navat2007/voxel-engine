@@ -16,7 +16,7 @@ ctest --test-dir build -C Release
 компилятором HLSL из Windows SDK (`fxc.exe`) с теми же макросами, что и движок:
 
     SIDE=8192 GRID=256 DENSITY=2 SUB=5 SEA_CELLS=15360 DETAIL=400 OUTER_RADIUS=1816
-    BANK_BITS=27 SURFACE_BASE=64 SURFACE_TRIM=4 SURFACE_SLOTS=15
+    BANK_BITS=27 SURFACE_BASE=64 SURFACE_TRIM=4 SURFACE_SLOTS=15 MAX_LAND=152 MIN_LAND=-78
     SURFACE_LIST=1u,2u,3u,4u,5u,6u,7u,48u,49u,50u,51u,52u,53u,54u,55u
 
 Точки входа: `vsMain` (vs_5_0), `psMain`, `psCoverage`, `psFineCheck` (ps_5_0),
