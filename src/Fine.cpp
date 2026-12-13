@@ -148,7 +148,9 @@ bool World::setFine(int x,int y,int z,Material m,Changes* dirty) {
         if(fineLinks.size()<=n.address) fineLinks.resize(size_t(n.address/512+1)*512);
         fineLinks[n.address]=uint32_t(tiles.size());
         auto& t=tiles.emplace_back();
-        t.original=base;
+        // The raw byte, trim included: neighbours read it to rebuild their own
+        // shapes, and a decoded copy would tell them the level is zero.
+        t.original=uint8_t(n.material);
         unsigned count=0;
         for(int j=0;j<125;++j) {
             t.cell[j]=occupied(j) ? base : Air;

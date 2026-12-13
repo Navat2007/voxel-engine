@@ -152,7 +152,7 @@ struct World : Storage {
     // Base groups serve climate generation, plant placement and distant LOD.
     Material at(int x, int y, int z) const;
     Material at(Vec p) const { return at(groupIndex(p.x),groupIndex(p.y),groupIndex(p.z)); }
-    Material sample(uint32_t ref,unsigned index) const;
+    uint32_t sample(uint32_t ref,unsigned index) const;
     void unpack(uint32_t ref,Brick& out) const;
     void compress(unsigned workers);
     bool set(int x, int y, int z, Material m, Changes* dirty=nullptr,bool temporary=false);

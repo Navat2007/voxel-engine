@@ -46,7 +46,8 @@ uint32_t encodeBrick(const Brick& b,std::vector<uint32_t>& out) {
     return Packed|(mode<<29)|start;
 }
 
-Material World::sample(uint32_t ref,unsigned i) const {
+// Returns the raw byte, which may carry a surface trim: decode it at use.
+uint32_t World::sample(uint32_t ref,unsigned i) const {
     if(ref<Link) return Material(ref);
     if(ref<Packed) return Material(bricks[ref-Link].cell[i]);
     const auto* data=atlas.data()+(ref&OffsetMask);
