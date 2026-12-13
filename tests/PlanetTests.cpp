@@ -211,6 +211,31 @@ static void surfaceGroups(const World& w) {
     std::printf("surface groups: %u checked, %u empty, %u of them have a ground base\n",checked,empty,solidBase);
     CHECK(checked>1000 && empty==0);
 }
+static void karst(const World& w) {
+    // The cave share has to follow the climate: wet country gets wider passages.
+    // The bounds in caves() are wide enough that a constant multiplier would
+    // pass them, so this compares the two ends directly.
+    Random rng{613};
+    unsigned wetAir=0,wetTotal=0,dryAir=0,dryTotal=0;
+    for(int i=0;i<6000;++i) {
+        Vec n=unit(rng.ball());
+        Material soil;
+        const float r=w.floorRadius(n,&soil);
+        if(soil==Air || water(soil)) continue;
+        const float moisture=climate(n*Sea,w.seed).moisture;
+        if(moisture<.4f && moisture>-.4f) continue;
+        const bool wet=moisture>=.4f;
+        for(float d=1.f;d<=24.f;d+=.5f) {
+            const Material m=w.at(n*(r-d));
+            if(water(m)) continue;
+            if(wet) { ++wetTotal; wetAir+=m==Air; }
+            else { ++dryTotal; dryAir+=m==Air; }
+        }
+    }
+    const double wetShare=100.*wetAir/wetTotal, dryShare=100.*dryAir/dryTotal;
+    std::printf("karst: wet %.2f%% air, dry %.2f%% air\n",wetShare,dryShare);
+    CHECK(wetTotal>1000 && dryTotal>1000 && wetShare>dryShare*1.15);
+}
 static void survey(const World& w) {
     std::array<unsigned,BiomeCount> count{};
     Random points{917};
@@ -268,6 +293,7 @@ static uint64_t testPlanet(unsigned workers) {
     for (Material m : {Ocean,Lagoon,Sand,Snow,Turf,Bark,Leaf,Grass,Daisy}) CHECK(histogram[m]>0);
     survey(w);
     caves(w);
+    karst(w);
     ores(w);
     surfaceGroups(w);
     Random rng{529};

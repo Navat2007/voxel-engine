@@ -24,7 +24,7 @@ inline Vec centreOf(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*VoxelSize
 // Floor division including negative grid coordinates.
 inline int parent(int i) { return (i+FineHalf)/Sub-Half; }
 constexpr uint32_t DefaultSeed = 3407;
-constexpr uint32_t GeneratorVersion = 5;
+constexpr uint32_t GeneratorVersion = 6;
 enum Material : uint8_t {
     Air, Rock, Earth, Sand, Turf, Meadow, Alpine, Snow, Lagoon=8, SeaBlue=16, Ocean=31,
     Bark, Birch, Pine, Leaf, Lime, Gold, Amber, Scarlet,
@@ -117,6 +117,9 @@ struct Storage {
     std::vector<Brick> bricks;
 };
 constexpr uint8_t Split=128;
+// The surface encoding must not collide with the plain materials or with the
+// divided flag. Bytes 124..127 stay unused: nothing writes them, the plan says so.
+static_assert(SurfaceBase>=Count && SurfaceBase+SurfaceSlots*SurfaceTrim<=Split);
 struct alignas(4) FineTile {
     std::array<uint8_t,125> cell;
     uint8_t original,solidCount,waterCount;
