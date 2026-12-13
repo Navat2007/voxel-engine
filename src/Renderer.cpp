@@ -31,10 +31,19 @@ ComPtr<ID3DBlob> compile(const fs::path& file,const char* entry,const char* targ
     const auto outer=std::to_string(Limit),bits=std::to_string(BankWordBits);
     const auto density=std::to_string(GroupDensity),sub=std::to_string(Sub);
     const auto detail=std::to_string(DetailDistance),sea=std::to_string(SeaCells);
+    // The surface encoding is shared with World.h instead of being repeated
+    // as literals in the shader.
+    std::string surface;
+    for(auto m:SurfaceList) { if(!surface.empty()) surface+=','; surface+=std::to_string(unsigned(m))+'u'; }
+    const auto surfaceBase=std::to_string(SurfaceBase),surfaceTrim=std::to_string(SurfaceTrim),
+               surfaceSlots=std::to_string(SurfaceSlots);
     D3D_SHADER_MACRO defines[]={{"SIDE",side.c_str()},{"GRID",grid.c_str()},
         {"DENSITY",density.c_str()},{"SUB",sub.c_str()},{"SEA_CELLS",sea.c_str()},
         {"DETAIL",detail.c_str()},
-        {"OUTER_RADIUS",outer.c_str()},{"BANK_BITS",bits.c_str()},{nullptr,nullptr}};
+        {"OUTER_RADIUS",outer.c_str()},{"BANK_BITS",bits.c_str()},
+        {"SURFACE_LIST",surface.c_str()},{"SURFACE_BASE",surfaceBase.c_str()},
+        {"SURFACE_TRIM",surfaceTrim.c_str()},{"SURFACE_SLOTS",surfaceSlots.c_str()},
+        {nullptr,nullptr}};
     HRESULT hr=D3DCompileFromFile(file.c_str(),defines,nullptr,entry,target,
         D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&blob,&errors);
     if(FAILED(hr) && errors)

@@ -98,6 +98,15 @@ float cloudAt(float3 where) {
     const float n=vnoise(p)*.65+vnoise(p*2.3)*.35;
     return smoothstep(1.-cloud,1.-cloud+.35,n);
 }
+// A surface group stores its material and a trim: SURFACE_BASE + slot*4 + trim.
+// The list and the constants come from World.h through the build.
+static const uint surfaceList[SURFACE_SLOTS]={SURFACE_LIST};
+bool encoded(uint raw) { return raw>=SURFACE_BASE && raw<SURFACE_BASE+SURFACE_SLOTS*SURFACE_TRIM; }
+uint decodeMaterial(uint raw) {
+    if(encoded(raw)) return surfaceList[(raw-SURFACE_BASE)/SURFACE_TRIM];
+    return raw&127u;
+}
+uint decodeTrim(uint raw) { return encoded(raw) ? (raw-SURFACE_BASE)%SURFACE_TRIM : 0u; }
 uint topIndex(uint3 p) {
     uint3 q=p>>5;
     return q.x+GRID*(q.y+GRID*q.z);
@@ -151,14 +160,15 @@ uint groupAt(uint3 p,out uint address) {
 }
 uint materialAt(uint3 p) {
     uint addr;
-    return groupAt(p,addr)&127;
+    return decodeMaterial(groupAt(p,addr));
 }
-uint originalAt(uint3 p) {
+uint rawAt(uint3 p) {
     uint addr;
     uint node=groupAt(p,addr);
     [branch] if(node>=128) return (tiles[links[addr]*32+31]>>8)&255;
     return node;
 }
+uint originalAt(uint3 p) { return decodeMaterial(rawAt(p)); }
 int family(uint m) {
     if(m==0 || (m>=8 && m<=31)) return -1;
     if(m==32 || m==33) return 1;
@@ -168,7 +178,8 @@ int family(uint m) {
     return (m==40 || m==41 || (m>=56 && m<=58)) ? 4 : 0;
 }
 static const int3 axes[6]={int3(1,0,0),int3(-1,0,0),int3(0,1,0),int3(0,-1,0),int3(0,0,1),int3(0,0,-1)};
-uint shapeId(uint3 c,uint m) {
+uint shapeId(uint3 c,uint raw) {
+    uint m=decodeMaterial(raw);
     int kind=family(m);
     uint flags=0;
     [branch] if(kind==3 || kind==4) {
@@ -184,12 +195,14 @@ uint shapeId(uint3 c,uint m) {
     }
     [branch] if(kind!=4) {
         [loop] for(int i=0;i<6;i++) {
-            int other=family(originalAt(c+axes[i]));
+            uint otherRaw=rawAt(c+axes[i]);
+            int other=family(decodeMaterial(otherRaw));
             bool joined=kind>=3 ? (other==3 || other==5) : other==kind;
-            if(joined) flags|=1u<<i;
+            // A neighbour at another level is a step: the shape ramps to it.
+            if(joined && decodeTrim(otherRaw)==decodeTrim(raw)) flags|=1u<<i;
         }
     }
-    return kind*64+flags;
+    return (kind*64+flags)*SURFACE_TRIM+decodeTrim(raw);
 }
 // Sample one fine voxel. This is also the diagnostic path for the CPU/GPU
 // material comparison in the physics recording.
@@ -201,13 +214,14 @@ uint fineAt(uint3 f) {
     uint a=groupAt(c,address);
     if(!a) return 0;
     [branch] if(a>=128) return (tiles[links[address]*32+i/4]>>((i&3)*8))&255;
-    [branch] if(a>=8 && a<=31) {
+    uint m=decodeMaterial(a);
+    [branch] if(m>=8 && m<=31) {
         int3 s=int3(f)-SIDE/2*SUB;
         int e=s.x*(s.x+1)+s.y*(s.y+1)+s.z*(s.z+1);
-        return e<SEA_CELLS*SEA_CELLS ? a : 0;
+        return e<SEA_CELLS*SEA_CELLS ? m : 0;
     }
     uint mask=patterns[shapeId(c,a)*4+(i>>5)];
-    return (mask>>(i&31))&1 ? a : 0;
+    return (mask>>(i&31))&1 ? m : 0;
 }
 
 float4 psFineCheck(float4 pixel : SV_Position) : SV_Target {
@@ -360,7 +374,7 @@ float3 sky(float3 ro,float3 dir,float nearGround,float impact) {
 
 float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     // Water stores 24 depth classes between sand and wood. The palette uses 3 anchors.
-    uint raw=hit.material;
+    uint raw=decodeMaterial(hit.material);
     bool liquid=raw>=8 && raw<=31;
     uint m=liquid ? 8 : (raw>=32 ? raw-21 : raw);
     float3 n=normalize(pos);

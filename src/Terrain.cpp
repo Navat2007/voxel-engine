@@ -134,12 +134,20 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
                     const float o=sample(ore,(x+.5f)*.25f,(y+.5f)*.25f,(z+.5f)*.25f);
                     if(o>OreThreshold) m=Material(Coal+std::min(3,int((o-OreThreshold)/OreBand)));
                 }
-                b.cell[x+8*y+64*z]=m;
+                // The surface crosses this group: record how many 0,1 layers
+                // stay, so the height is not quantised to whole groups.
+                uint8_t raw=uint8_t(m);
+                if(depth>0.f && depth<.25f && m!=Air && !water(m))
+                    raw=encodeSurface(m,5-std::clamp(int((depth+.25f)*10.f),1,5));
+                b.cell[x+8*y+64*z]=raw;
                 used|=uint64_t(1)<<m;
             }
         }
     }
-    if(std::has_single_bit(used)) return std::countr_zero(used);
+    // A uniform block is one raw byte, trim included.
+    bool uniform=true;
+    for(int c=1;c<512;++c) if(b.cell[c]!=b.cell[0]) { uniform=false; break; }
+    if(uniform) return b.cell[0];
     // Plants write only into air, and only near the surface. Everything else
     // packs at source: unpacking it later would orphan its atlas entry.
     constexpr auto plantMask=[] {
@@ -148,7 +156,7 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
         return mask;
     }();
     const bool plantable=(used&plantMask) || ((used&(1ull<<Air)) && high>-PlantReach);
-    if(!plantable) return encodeBrick(b,used,out.atlas);
+    if(!plantable) return encodeBrick(b,out.atlas);
     out.bricks.push_back(b);
     return Link + uint32_t(out.bricks.size()-1);
 }

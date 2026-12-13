@@ -224,11 +224,11 @@ static uint64_t testPlanet(unsigned workers) {
     CHECK(w.at(0,0,0)==Rock && w.at(Half-64,Half-64,Half-64)==Air);
     CHECK(w.treeCount>100 && w.flowerCount>100);
     CHECK(w.bytes()<uint64_t(Side)*Side*Side/8);
-    for (auto v:w.chunks) CHECK(v<Count || (v>=Link && v-Link<w.pages.size()));
+    for (auto v:w.chunks) CHECK(v>=Link ? v-Link<w.pages.size() : decodeMaterial(uint8_t(v))<Count);
     std::array<size_t,Count> histogram{};
     size_t mixed=0,words=0;
     for(const auto& p:w.pages) for(auto v:p.ref) {
-        if(v<Link) { CHECK(v<Count); ++histogram[v]; continue; }
+        if(v<Link) { CHECK(decodeMaterial(uint8_t(v))<Count); ++histogram[decodeMaterial(uint8_t(v))]; continue; }
         CHECK(v>=Packed);
         unsigned bits=1u<<((v>>29)&3);
         size_t length=bits*16+(bits==8 ? 0 : bits==4 ? 4 : 1);
@@ -237,7 +237,7 @@ static uint64_t testPlanet(unsigned workers) {
         if(++mixed%128==0) {
             Brick b;
             w.unpack(v,b);
-            for(auto m:b.cell) { CHECK(m<Count); ++histogram[m]; }
+            for(auto m:b.cell) { CHECK(decodeMaterial(m)<Count); ++histogram[decodeMaterial(m)]; }
         }
     }
     CHECK(w.bricks.empty() && mixed==w.staticCount && words==w.atlas.size());

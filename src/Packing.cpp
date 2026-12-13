@@ -1,21 +1,23 @@
 #include "World.h"
 #include "Parallel.h"
-#include <bit>
+#include <bitset>
 #include <cstring>
 
 namespace planet {
 namespace {
 // A 512-cell block stores 16*bits data words followed by the palette.
-// The same layout is decoded by readBrick in Planet.hlsl.
+// The same layout is decoded by readBrick in Planet.hlsl. The palette holds
+// raw bytes, which may carry a surface trim, so the set spans 128 values.
 template<unsigned Bits>
-void packIndices(const Brick& b,uint64_t used,std::vector<uint32_t>& out) {
+void packIndices(const Brick& b,const std::bitset<128>& used,std::vector<uint32_t>& out) {
     constexpr unsigned fields=32/Bits, colors=1u<<Bits;
-    uint8_t ids[Count];
+    uint8_t ids[128];
     uint32_t palette[colors>4 ? 4 : 1]{};
-    for(unsigned i=0;used;++i,used&=used-1) {
-        unsigned m=std::countr_zero(used);
-        ids[m]=uint8_t(i);
-        palette[i/4]|=m<<((i%4)*8);
+    unsigned next=0;
+    for(unsigned m=0;m<128;++m) if(used[m]) {
+        ids[m]=uint8_t(next);
+        palette[next/4]|=m<<((next%4)*8);
+        ++next;
     }
     for(unsigned start=0;start<512;start+=fields) {
         uint32_t data=0;
@@ -26,10 +28,11 @@ void packIndices(const Brick& b,uint64_t used,std::vector<uint32_t>& out) {
 }
 } // namespace
 
-uint32_t encodeBrick(const Brick& b,uint64_t used,std::vector<uint32_t>& out) {
-    static_assert(Count<=64);
-    unsigned n=std::popcount(used);
-    if(n==1) return std::countr_zero(used);
+uint32_t encodeBrick(const Brick& b,std::vector<uint32_t>& out) {
+    std::bitset<128> used;
+    for(uint8_t m:b.cell) used[m]=true;
+    const unsigned n=unsigned(used.count());
+    if(n==1) { for(unsigned m=0;m<128;++m) if(used[m]) return m; }
     const uint32_t start=uint32_t(out.size());
     unsigned mode=0;
     if(n==2) packIndices<1>(b,used,out);
@@ -80,9 +83,7 @@ void World::compress(unsigned workers) {
             for(auto& ref:pages[p].ref) if(ref>=Link) {
                 if(ref<Packed) {
                     const auto& b=bricks[ref-Link];
-                    uint64_t used=0;
-                    for(uint8_t m:b.cell) used|=uint64_t(1)<<m;
-                    ref=encodeBrick(b,used,stream);
+                    ref=encodeBrick(b,stream);
                     if(ref>=Packed) ref+=uint32_t(initial);
                 }
                 totals[i]+=ref>=Packed;

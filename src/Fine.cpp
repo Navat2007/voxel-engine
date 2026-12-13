@@ -26,7 +26,7 @@ int family(int m) {
     if(m==Stem) return 5;
     return herb(Material(m)) ? 4 : 0;
 }
-bool filled(int kind,int flags,int i) {
+bool filled(int kind,int flags,int i,int trim) {
     int p[]={i%5-2,i/5%5-2,i/25-2};
     if(kind>=3 && kind!=4) {
         // Petals have a thin radial profile, stems have a narrow central
@@ -58,7 +58,11 @@ bool filled(int kind,int flags,int i) {
     }
     int sum=0,square=0;
     for(int k=0;k<6;++k) if(!(flags&(1<<k))) {
-        int d=std::max(0,p[k/2]*(k%2 ? -1 : 1));
+        const int along=p[k/2]*(k%2 ? -1 : 1);
+        // The trim shortens the group along every open side, so a neighbour
+        // at another level meets it through a ramp instead of a step.
+        if(kind==0 && along>2-trim) return false;
+        const int d=std::max(0,along);
         sum+=d; square+=d*d;
     }
     if(kind==0) return sum<=2;
@@ -70,19 +74,23 @@ bool filled(int kind,int flags,int i) {
 const ShapeTable& shapes() {
     static const ShapeTable table=[] {
         ShapeTable result{};
-        for(int kind=0;kind<8;++kind) for(int flags=0;flags<64;++flags)
-            for(int i=0;i<125;++i) if(filled(kind,flags,i))
-                result[kind*64+flags][i>>5]|=1u<<(i&31);
+        for(int kind=0;kind<8;++kind) for(int flags=0;flags<64;++flags) for(int trim=0;trim<SurfaceTrim;++trim)
+            for(int i=0;i<125;++i) if(filled(kind,flags,i,trim))
+                result[(kind*64+flags)*SurfaceTrim+trim][i>>5]|=1u<<(i&31);
         return result;
     }();
     return table;
 }
-Material World::original(int x,int y,int z) const {
+uint32_t World::originalRaw(int x,int y,int z) const {
     auto n=readGroup(x,y,z);
-    if(n.material<Split) return Material(n.material);
-    return Material(tiles[fineLinks[n.address]].original);
+    if(n.material<Split) return n.material;
+    return tiles[fineLinks[n.address]].original;
 }
-const Shape& World::shapeAt(int x,int y,int z,Material m) const {
+Material World::original(int x,int y,int z) const {
+    return decodeMaterial(originalRaw(x,y,z));
+}
+const Shape& World::shapeAt(int x,int y,int z,uint32_t raw) const {
+    const Material m=decodeMaterial(raw);
     int kind=family(m), flags=0;
     if(kind==3 || kind==4) {
         int p[]={2*x+1,2*y+1,2*z+1};
@@ -97,11 +105,13 @@ const Shape& World::shapeAt(int x,int y,int z,Material m) const {
     }
     if(kind!=4) for(int i=0;i<6;++i) {
         const auto& d=directions[i];
-        int other=family(original(x+d[0],y+d[1],z+d[2]));
+        const uint32_t otherRaw=originalRaw(x+d[0],y+d[1],z+d[2]);
+        int other=family(decodeMaterial(otherRaw));
         bool joined=kind>=3 ? other==3 || other==5 : other==kind;
-        if(joined) flags|=1<<i;
+        // A neighbour at another level is a step: the shape ramps to it.
+        if(joined && decodeTrim(otherRaw)==decodeTrim(raw)) flags|=1<<i;
     }
-    return shapes()[kind*64+flags];
+    return shapes()[(kind*64+flags)*SurfaceTrim+decodeTrim(raw)];
 }
 
 Material World::fineAt(int x,int y,int z) const {
@@ -111,9 +121,9 @@ Material World::fineAt(int x,int y,int z) const {
     if(n.material==Air) return Air;
     int i=offset(x,y,z);
     if(n.material>=Split) return Material(tiles[fineLinks[n.address]].cell[i]);
-    Material m=Material(n.material);
+    Material m=decodeMaterial(n.material);
     if(water(m)) return underSea(x,y,z) ? m : Air;
-    return contains(shapeAt(a,b,c,m),i) ? m : Air;
+    return contains(shapeAt(a,b,c,n.material),i) ? m : Air;
 }
 
 bool World::setFine(int x,int y,int z,Material m,Changes* dirty) {
@@ -121,8 +131,8 @@ bool World::setFine(int x,int y,int z,Material m,Changes* dirty) {
     int a=parent(x),b=parent(y),c=parent(z),i=offset(x,y,z);
     auto n=readGroup(a,b,c);
     if(n.material<Split) {
-        Material base=Material(n.material);
-        const Shape* mask=base==Air || water(base) ? nullptr : &shapeAt(a,b,c,base);
+        Material base=decodeMaterial(n.material);
+        const Shape* mask=base==Air || water(base) ? nullptr : &shapeAt(a,b,c,n.material);
         auto occupied=[&](int j) {
             if(mask) return contains(*mask,j);
             return base!=Air && underSea(a*5+j%5,b*5+j/5%5,c*5+j/25);
@@ -155,7 +165,7 @@ bool World::setFine(int x,int y,int z,Material m,Changes* dirty) {
     t.waterCount=uint8_t(t.waterCount+water(m)-water(old));
     // Keep an inexpensive material for surface queries and distant rays.
     auto& group=bricks[n.address/512].cell[n.address%512];
-    Material coarse=Material(group&127);
+    Material coarse=decodeMaterial(group);
     if(t.solidCount) {
         if(!fixture(coarse)) coarse=m;
     } else if(t.waterCount) coarse=water(coarse) ? coarse : Lagoon;
@@ -178,7 +188,7 @@ bool World::setFine(int x,int y,int z,Material m,Changes* dirty) {
 void World::eraseHerbs(int a,int b,int c,Changes& dirty) {
     auto n=readGroup(a,b,c);
     if(n.material<Split) {
-        if(herb(Material(n.material))) set(a,b,c,Air,&dirty);
+        if(herb(decodeMaterial(n.material))) set(a,b,c,Air,&dirty);
         return;
     }
     auto& t=tiles[fineLinks[n.address]];

@@ -41,6 +41,29 @@ constexpr bool grassland(Material m) {
     return (m>=Turf && m<=Alpine) || (m>=Ochre && m<=Silt);
 }
 
+// A group at the surface stores its material together with the number of 0,1
+// layers cut from the top: 64 + slot*4 + trim. Without this the height is
+// quantised to whole 0,5 groups and every slope shows a staircase.
+constexpr uint8_t SurfaceBase=64, SurfaceSlots=15, SurfaceTrim=4;
+inline constexpr Material SurfaceList[SurfaceSlots]={
+    Rock,Earth,Sand,Turf,Meadow,Alpine,Snow,Stone,Dune,Ochre,Humus,Podzol,Moss,Steppe,Silt};
+inline uint8_t surfaceSlot(Material m) {
+    for(uint8_t i=0;i<SurfaceSlots;++i) if(SurfaceList[i]==m) return i;
+    return SurfaceSlots;
+}
+inline bool encoded(uint32_t raw) {
+    return raw>=SurfaceBase && raw<SurfaceBase+SurfaceSlots*SurfaceTrim;
+}
+inline Material decodeMaterial(uint32_t raw) {
+    if(encoded(raw)) return SurfaceList[(raw-SurfaceBase)/SurfaceTrim];
+    return Material(raw&127);
+}
+inline int decodeTrim(uint32_t raw) { return encoded(raw) ? int((raw-SurfaceBase)%SurfaceTrim) : 0; }
+inline uint8_t encodeSurface(Material m,int trim) {
+    const uint8_t slot=surfaceSlot(m);
+    return slot<SurfaceSlots ? uint8_t(SurfaceBase+slot*SurfaceTrim+trim) : uint8_t(m);
+}
+
 // Coordinates and successful sample bits preserve ownership when neighbouring
 // blades overlap. The original plant remains the rest shape of the spring.
 struct Blade {
@@ -87,7 +110,7 @@ struct Page { std::array<uint32_t,64> ref; };
 struct Brick { std::array<uint8_t,512> cell; };
 static_assert(sizeof(Brick) == 512 && sizeof(Page) == 256);
 
-uint32_t encodeBrick(const Brick& b,uint64_t used,std::vector<uint32_t>& out);
+uint32_t encodeBrick(const Brick& b,std::vector<uint32_t>& out);
 struct Storage {
     std::vector<uint32_t> atlas;
     std::vector<Page> pages;
@@ -100,7 +123,7 @@ struct alignas(4) FineTile {
 };
 static_assert(sizeof(FineTile)==128 && Count<Split);
 using Shape=std::array<uint32_t,4>;
-using ShapeTable=std::array<Shape,8*64>;
+using ShapeTable=std::array<Shape,8*64*SurfaceTrim>;
 const ShapeTable& shapes();
 
 struct World : Storage {
@@ -144,7 +167,8 @@ private:
     struct Node { uint32_t material,address; };
     Node readGroup(int x,int y,int z) const;
     Material original(int x,int y,int z) const;
-    const Shape& shapeAt(int x,int y,int z,Material m) const;
+    uint32_t originalRaw(int x,int y,int z) const;
+    const Shape& shapeAt(int x,int y,int z,uint32_t raw) const;
     uint32_t writable(int x,int y,int z,Changes* dirty,bool temporary);
 };
 

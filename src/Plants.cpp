@@ -346,7 +346,7 @@ void findShoots(const World& w,int slice,std::vector<Shoot>& shoots) {
             if(leaf<Link || leaf>=Packed) continue;
             const int bx=ox+b%4*8,by=oy+b/4%4*8,bz=oz+b/16*8;
             for(int i=0;i<512;i++) {
-                Material soil=Material(w.bricks[leaf-Link].cell[i]);
+                Material soil=decodeMaterial(w.bricks[leaf-Link].cell[i]);
                 if(!grassland(soil)) continue;
                 int x=bx+i%8,y=by+i/8%8,z=bz+i/64;
                 uint32_t h=key(x,y,z,w.seed);

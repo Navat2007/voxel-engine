@@ -28,7 +28,7 @@ World::Node World::readGroup(int x,int y,int z) const {
     return {bricks[b-Link].cell[a.voxel],(b-Link)*512+a.voxel};
 }
 Material World::at(int x,int y,int z) const {
-    return Material(readGroup(x,y,z).material&127);
+    return decodeMaterial(readGroup(x,y,z).material);
 }
 
 void Changes::compact() {
@@ -147,12 +147,13 @@ float World::floorRadius(Vec n,Material* surface) const {
             value=pages[value-Link].ref[a.page];
             mask=7;
             if(value>=Link) {
-                value=sample(value,a.voxel)&127;
+                value=sample(value,a.voxel);
                 mask=0;
             }
         }
-        if(ground(Material(value))) {
-            if(surface) *surface=Material(value);
+        const Material found=decodeMaterial(uint8_t(value));
+        if(ground(found)) {
+            if(surface) *surface=found;
             return r*GroupSize+SurfaceClearance;
         }
         if(!mask) { r-=.5f; continue; }
