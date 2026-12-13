@@ -169,21 +169,25 @@ static void caves(const World& w) {
                 // rock is bare, ore veins aside.
                 if(m!=Rock && !(m>=Coal && m<=Crystal)) worst=std::max(worst,depth);
             } else if(m==Fern) {
-                // The floor lies where the local vertical leans: the same
-                // rule the generator uses, so a floating fern fails here.
+                // A fern stands on ground within thirty degrees of straight
+                // down. Searching the neighbours instead of replaying the
+                // generator's rule keeps the check independent: a fern that
+                // took root on a wall fails here.
                 ++fern;
                 const Vec up=unit(p);
-                int step[3];
-                for(int a=0;a<3;++a) {
-                    const float lean=a==0 ? up.x : a==1 ? up.y : up.z;
-                    step[a]=std::abs(lean)>.33f ? (lean>0 ? -1 : 1) : 0;
+                const int gx=groupIndex(p.x),gy=groupIndex(p.y),gz=groupIndex(p.z);
+                bool supported=false;
+                for(int dz=-1;dz<=1;++dz) for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                    if(!dx && !dy && !dz) continue;
+                    if(dot(unit(Vec{float(dx),float(dy),float(dz)}),-up)<.86f) continue;
+                    supported|=fixture(w.at(gx+dx,gy+dy,gz+dz));
                 }
-                CHECK(fixture(w.at(groupIndex(p.x)+step[0],groupIndex(p.y)+step[1],groupIndex(p.z)+step[2])));
+                CHECK(supported);
             }
             if(depth>=1.f && depth<=24.f) {
                 const bool below=depth>12.f;
                 (below ? deep : shallow)++;
-                (below ? deepCarved : shallowCarved)+=m==Air||water(m)||herb(m);
+                (below ? deepCarved : shallowCarved)+=m==Air||water(m);
             }
         }
     }
@@ -313,6 +317,9 @@ static uint64_t testPlanet(unsigned workers) {
     CHECK(w.at(0,0,0)==Rock && w.at(Half-64,Half-64,Half-64)==Air);
     CHECK(w.treeCount>100 && w.flowerCount>100);
     CHECK(w.bytes()<uint64_t(Side)*Side*Side/8);
+    // Blocks kept writable for plants are the hidden half of the memory
+    // budget: with every mossy block unpacked there were 6.3 million of them.
+    CHECK(stats.bricks<5900000);
     for (auto v:w.chunks) CHECK(v>=Link ? v-Link<w.pages.size() : decodeMaterial(uint8_t(v))<Count);
     std::array<size_t,Count> histogram{};
     size_t mixed=0,words=0;

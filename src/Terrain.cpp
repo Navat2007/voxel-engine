@@ -191,15 +191,20 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
     if(uniform) return b.cell[0];
     // Plants write only into air, and only near the surface. Everything else
     // packs at source: unpacking it later would orphan its atlas entry.
-    // A mossy cave wall is the exception, and only where the block itself holds
-    // cave air: moss also covers every solid rock in wet country, and keeping
-    // those blocks writable costs 444 MiB of peak memory for no plant.
+    // A mossy wall is the exception, and only where the block itself holds
+    // cave air or lies near the surface: moss also covers every solid rock in
+    // wet country, and keeping those blocks writable costs 444 MiB of peak
+    // memory for no plant at all.
     constexpr auto plantMask=[] {
         uint64_t mask=0;
         for(int i=1;i<Count;++i) if(grassland(Material(i)) && Material(i)!=Moss) mask|=1ull<<i;
         return mask;
     }();
-    const bool plantable=(used&plantMask) || ((used&(1ull<<Air)) && (high>-PlantReach || (used&(1ull<<Moss))));
+    const bool air=used&(1ull<<Air), moss=used&(1ull<<Moss), shallow=high>-PlantReach;
+    // Moss roots where plants can actually grow: cave air in the block, or a
+    // top within two units of the surface, where the air lies in the block
+    // above. Solid mossy rock below that stays packed.
+    const bool plantable=(used&plantMask) || (air && (shallow||moss)) || (moss && high>-2.f);
     if(!plantable) return encodeBrick(b,out.atlas);
     out.bricks.push_back(b);
     return Link + uint32_t(out.bricks.size()-1);
