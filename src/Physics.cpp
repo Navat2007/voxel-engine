@@ -10,8 +10,11 @@ std::optional<Cell> Physics::pick(Vec origin,Vec direction,bool throughWater) co
     // Grid DDA uses the same voxel centres and face convention as Planet.hlsl.
     if(dot(direction,direction)<1.e-10f) return {};
     Vec d=unit(direction);
-    float closest=-dot(origin,d);
-    Vec offset=origin+d*closest;
+    // The shell that bounds the walk hangs on the planet centre, not on the
+    // origin of the window.
+    const Vec o=origin-PlanetCentre;
+    float closest=-dot(o,d);
+    Vec offset=o+d*closest;
     float disc=Limit*Limit-dot(offset,offset);
     if(disc<0) return {};
     float near=std::max(0.f,closest-std::sqrt(disc)),far=closest+std::sqrt(disc);
@@ -48,7 +51,7 @@ bool Physics::interact(Tool tool,Vec origin,Vec dir) {
     // A blast takes a sphere of 34 cells and throws the debris wider.
     if(tool==Tool::Blast) return excavate(p,3.4f)>0;
     if(tool==Tool::Build) return place(origin,dir,Stone);
-    if(tool==Tool::Pour) return pour(p+unit(p)*3.1f,1.30f)>0;
+    if(tool==Tool::Pour) return pour(p+upAt(p)*3.1f,1.30f)>0;
     gustCentre=p;
     gustTime=65;
     refreshGrass=true;

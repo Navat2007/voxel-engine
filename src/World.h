@@ -31,12 +31,15 @@ inline int64_t CentreCellX=0, CentreCellY=0, CentreCellZ=0;
 // The camera envelope follows the planet while the planet fits the cube; a
 // window on a larger one keeps the camera inside the loaded region.
 inline float OrbitHeight=Sea*1.94f, MaxAltitude=Sea*3.2f;
+inline bool fitsWindow(float radius,Vec centre) {
+    return length(centre)+radius+MaxLand<Half*GroupSize;
+}
 inline void setPlanet(float radius,Vec centre={0,0,0}) {
     Sea=radius; Limit=radius+280.f; SeaCells=int(radius*Density); PlanetCentre=centre;
     CentreCellX=std::llround(double(centre.x)*Density);
     CentreCellY=std::llround(double(centre.y)*Density);
     CentreCellZ=std::llround(double(centre.z)*Density);
-    const bool fits=length(centre)+radius+MaxLand<Half*GroupSize;
+    const bool fits=fitsWindow(radius,centre);
     OrbitHeight=fits ? radius*1.94f : 900.f;
     MaxAltitude=fits ? radius*3.2f : 1500.f;
 }

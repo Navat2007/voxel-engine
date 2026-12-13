@@ -519,30 +519,40 @@ float4 traceScene(float4 pixel,bool coverage) {
     float3 color;
     float3 closestPoint=eyeC+dir*closest;
     float delta=OUTER_RADIUS*OUTER_RADIUS-dot(closestPoint,closestPoint);
+    // The loaded window is a cube, and on a large planet it sits deep inside
+    // the shell: clip the ray to it as well, or the walk leaves the chunks at
+    // once and every pixel turns into sky.
+    const float3 boxStart=eye*DENSITY+SIDE*.5;
+    const float3 inv=1./dir;
+    const float3 boxLo=float3(0.,0.,0.), boxHi=float3(float(SIDE),float(SIDE),float(SIDE));
+    const float3 tA=(boxLo-boxStart)*inv, tB=(boxHi-boxStart)*inv;
+    const float3 tLo=min(tA,tB), tHi=max(tA,tB);
+    const float enter=max(max(tLo.x,tLo.y),max(tLo.z,0));
+    const float leave=min(min(tHi.x,tHi.y),tHi.z);
     Hit hit=(Hit)0;
     float start=0;
-    [branch] if(delta>0) {
-        float halfChord=sqrt(delta);
-        start=max(0,closest-halfChord);
-        float limit=closest+halfChord-start;
-        // The loaded window is a cube, and on a large planet it sits deep
-        // inside the shell: clip the ray to it as well, or the walk leaves the
-        // chunks at once and every pixel turns into sky.
-        const float3 boxStart=(eye+dir*start)*DENSITY+SIDE*.5;
-        const float3 inv=1./dir;
-        const float3 boxLo=float3(0.,0.,0.), boxHi=float3(float(SIDE),float(SIDE),float(SIDE));
-        const float3 tA=(boxLo-boxStart)*inv, tB=(boxHi-boxStart)*inv;
-        const float3 tLo=min(tA,tB), tHi=max(tA,tB);
-        const float enter=max(max(tLo.x,tLo.y),max(tLo.z,0));
-        const float leave=min(min(tHi.x,tHi.y),tHi.z);
-        if(leave>enter) {
-            start+=enter/DENSITY;
-            limit=min(limit-enter/DENSITY,(leave-enter)/DENSITY);
-        } else limit=0;
-        if(limit>0) hit=castRay(eye+dir*start,dir,limit,768*DENSITY);
+    [branch] if(delta>0 && leave>enter) {
+        const float halfChord=sqrt(delta);
+        start=max(max(0,closest-halfChord),enter);
+        const float limit=min(closest+halfChord,leave)-start;
+        // The budget bounds a walk that never finds anything. A large planet
+        // puts the horizon ten times further away, so it needs ten times more.
+        if(limit>0) hit=castRay(eye+dir*start,dir,limit,768*DENSITY*10);
     }
     if(coverage) {
-        bool expected=impact<radius-3;
+        // A window holds part of the planet, so a ray has to find the ground
+        // only where its whole band of terrain heights lies inside the cube.
+        // On a planet that fits the window the band always does, which leaves
+        // the check exactly as strict as it was.
+        const float b2=dot(closestPoint,closestPoint);
+        const float outer=(radius+float(MAX_LAND))*(radius+float(MAX_LAND))-b2;
+        const float inner=(radius+float(MIN_LAND))*(radius+float(MIN_LAND))-b2;
+        const float tTop=closest-sqrt(max(outer,0.));
+        const float tBottom=closest-sqrt(max(inner,0.));
+        // The camera may already stand inside the band of terrain heights,
+        // so the ray starts at the eye, not at the top of the band.
+        bool expected=impact<radius-3 && delta>0 && leave>enter
+                    && max(tTop,0.)>=enter && tBottom<=leave;
         return float4(expected && hit.material==0,expected,0,1);
     }
     if(hit.material==0) color=sky(eyeC,dir,nearGround,impact);

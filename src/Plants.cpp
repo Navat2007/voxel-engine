@@ -222,7 +222,7 @@ void scatterTrees(World& world,unsigned workers) {
     // A window on a larger planet cannot draw directions from the whole sphere,
     // because every one of them would miss: there they come from the loaded
     // cube, and the count follows the area so the density stays the same.
-    const bool whole=length(PlanetCentre)+Sea+MaxLand<Half*GroupSize;
+    const bool whole=fitsWindow(Sea,PlanetCentre);
     const double area=whole ? 4*3.14159265358979*double(Sea)*Sea
                             : double(2*Half*GroupSize)*double(2*Half*GroupSize);
     const int count=int(72500.0*area/(4*3.14159265358979*1536.0*1536.0));

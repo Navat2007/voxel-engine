@@ -63,7 +63,7 @@ Camera::Camera(const World& world) {
     float best=-1e9f;
     // A window on a larger planet takes its directions from the loaded cube,
     // and it cannot demand daylight: the window may sit on the night side.
-    const bool whole=length(PlanetCentre)+Sea+MaxLand<Half*GroupSize;
+    const bool whole=fitsWindow(Sea,PlanetCentre);
     for(int i=0;i<24000;++i) {
         Vec normal=whole ? unit(rng.ball())
                          : upAt(Vec{rng.range(-1,1),rng.range(-1,1),rng.range(-1,1)}*(Half*GroupSize));
@@ -78,7 +78,9 @@ Camera::Camera(const World& world) {
         if(seen[index]<190) {
             ++seen[index];
             float score=light*3;
-            if(type==Biome::Beach) score-=std::abs(normal.y)*4;
+            // Latitude and axis alignment only mean something while the whole
+            // planet sits in the window.
+            if(whole && type==Biome::Beach) score-=std::abs(normal.y)*4;
             if(type==Biome::Cliffs || type==Biome::Snow) score+=(r-Sea)*.043f;
             Vec dir=x;
             float bestView=-1e9f;
@@ -122,7 +124,7 @@ Camera::Camera(const World& world) {
             float score=std::min(flowers,5.f)*.31f-std::abs(light-.73f)*6;
             score+=std::min(grass,22.f)*.075f-std::abs(dot(dir,sunlight())+.22f)*3;
             if(soil==Meadow) score+=1.4f;
-            score+=6*std::max({std::abs(normal.x),std::abs(normal.y),std::abs(normal.z)});
+            if(whole) score+=6*std::max({std::abs(normal.x),std::abs(normal.y),std::abs(normal.z)});
             // Avoid facing a slope or a solid wall of foliage immediately at spawn.
             for(float side : {-.30f,0.f,.30f}) {
                 Vec look=unit(dir+right*side+normal*.18f);

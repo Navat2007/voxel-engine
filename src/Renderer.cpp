@@ -32,6 +32,7 @@ ComPtr<ID3DBlob> compile(const fs::path& file,const char* entry,const char* targ
     const auto outer=std::to_string(Limit),bits=std::to_string(BankWordBits);
     const auto density=std::to_string(GroupDensity),sub=std::to_string(Sub);
     const auto detail=std::to_string(DetailDistance),sea=std::to_string(SeaCells);
+    const auto maxLand=std::to_string(MaxLand),minLand=std::to_string(MinLand);
     // The surface encoding is shared with World.h instead of being repeated
     // as literals in the shader.
     std::string surface;
@@ -42,6 +43,7 @@ ComPtr<ID3DBlob> compile(const fs::path& file,const char* entry,const char* targ
         {"DENSITY",density.c_str()},{"SUB",sub.c_str()},{"SEA_CELLS",sea.c_str()},
         {"DETAIL",detail.c_str()},
         {"OUTER_RADIUS",outer.c_str()},{"BANK_BITS",bits.c_str()},
+        {"MAX_LAND",maxLand.c_str()},{"MIN_LAND",minLand.c_str()},
         {"SURFACE_LIST",surface.c_str()},{"SURFACE_BASE",surfaceBase.c_str()},
         {"SURFACE_TRIM",surfaceTrim.c_str()},{"SURFACE_SLOTS",surfaceSlots.c_str()},
         {nullptr,nullptr}};
