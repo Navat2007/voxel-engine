@@ -140,6 +140,18 @@ static void dayCycle() {
     }
     std::puts("day cycle: noon matches the reference sun, midnight is opposite, every point gets day and night");
 }
+// Solid ground within thirty-two degrees of straight down. The generator
+// promises at least thirty-one, so the cone is wider than its worst step.
+static bool fernSupported(const World& w,Vec p) {
+    const Vec up=unit(p);
+    const int gx=groupIndex(p.x),gy=groupIndex(p.y),gz=groupIndex(p.z);
+    for(int dz=-1;dz<=1;++dz) for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+        if(!dx && !dy && !dz) continue;
+        if(dot(unit(Vec{float(dx),float(dy),float(dz)}),-up)<.85f) continue;
+        if(fixture(w.at(gx+dx,gy+dy,gz+dz))) return true;
+    }
+    return false;
+}
 static void caves(const World& w) {
     // Share of air in the first 24 units under the surface. Guards against a
     // threshold that carves nothing and against one that hollows the planet.
@@ -168,21 +180,14 @@ static void caves(const World& w) {
                 // Soil and climate walls stop at twelve units: below that the
                 // rock is bare, ore veins aside.
                 if(m!=Rock && !(m>=Coal && m<=Crystal)) worst=std::max(worst,depth);
-            } else if(m==Fern) {
+            } else if(m==Fern && depth>4.f) {
                 // A fern stands on ground within thirty degrees of straight
                 // down. Searching the neighbours instead of replaying the
                 // generator's rule keeps the check independent: a fern that
-                // took root on a wall fails here.
+                // took root on a wall fails here. Above four units the same
+                // material belongs to a grass blade, which has no floor.
                 ++fern;
-                const Vec up=unit(p);
-                const int gx=groupIndex(p.x),gy=groupIndex(p.y),gz=groupIndex(p.z);
-                bool supported=false;
-                for(int dz=-1;dz<=1;++dz) for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
-                    if(!dx && !dy && !dz) continue;
-                    if(dot(unit(Vec{float(dx),float(dy),float(dz)}),-up)<.86f) continue;
-                    supported|=fixture(w.at(gx+dx,gy+dy,gz+dz));
-                }
-                CHECK(supported);
+                CHECK(fernSupported(w,p));
             }
             if(depth>=1.f && depth<=24.f) {
                 const bool below=depth>12.f;
@@ -206,6 +211,30 @@ static void caves(const World& w) {
     CHECK(fern>0);
     std::printf("caves: %.1f%% air, %u lake cells of %u samples under the surface, carved shallow %.2f%% deep %.2f%%, ferns %u, deepest soil %.2f\n",
                 share,lake,air+solid+lake,shallowShare,deepShare,fern,worst);
+}
+static void fernAudit(const World& w) {
+    // caves() meets a few dozen ferns. This walks four times as many columns
+    // and checks every fern it finds, so a rule that plants ferns on walls
+    // cannot hide behind a thin sample.
+    Random rng{911};
+    unsigned ferns=0,unsupported=0;
+    for(int i=0;i<12000;++i) {
+        Vec n=unit(rng.ball());
+        Material soil;
+        const float r=w.floorRadius(n,&soil);
+        if(soil==Air || water(soil)) continue;
+        // Below the soil layer the only source of Fern is the cave floor:
+        // blades of that material root on podzol, silt and humus above it.
+        const float top=Sea+climate(n*Sea,w.seed).height;
+        for(float d=1.f;d<=24.f;d+=.5f) {
+            const Vec p=n*(r-d);
+            if(w.at(p)!=Fern || top-length(p)<=4.f) continue;
+            ++ferns;
+            if(!fernSupported(w,p)) ++unsupported;
+        }
+    }
+    std::printf("ferns: %u checked in 12000 columns, %u without support\n",ferns,unsupported);
+    CHECK(ferns>200 && unsupported==0);
 }
 static void ores(const World& w) {
     // Veins live below the surface skin, and a vein never mixes two metals.
@@ -346,6 +375,7 @@ static uint64_t testPlanet(unsigned workers) {
     for (Material m : {Ocean,Lagoon,Sand,Snow,Turf,Bark,Leaf,Grass,Daisy}) CHECK(histogram[m]>0);
     survey(w);
     caves(w);
+    fernAudit(w);
     karst(w);
     ores(w);
     surfaceGroups(w);
