@@ -344,12 +344,21 @@ static void bigPlanet() {
         if(c.height>40.f && c.temperature>.1f && c.temperature<.6f) { dir=n; break; }
     }
     const Vec centre=-dir*radius;
+    // The band of terrain heights is asymmetric, and the tolerance is pinned at
+    // both of its ends.
+    CHECK(centreOnTerrain(radius,centre));
+    CHECK(centreOnTerrain(radius,-dir*(radius+MaxLand-1.f)));
+    CHECK(centreOnTerrain(radius,-dir*(radius+MinLand+1.f)));
+    CHECK(!centreOnTerrain(radius,-dir*(radius+MaxLand+1.f)));
+    CHECK(!centreOnTerrain(radius,-dir*(radius+MinLand-1.f)));
     // A planet that does not fit the cube is refused without a centre that
-    // puts the window on its surface, whatever the centre is.
-    // Offsets inside the window but outside the band of terrain heights count
-    // too: the cube would be mostly rock or mostly air.
+    // puts the window on that band, whatever the centre is. Offsets inside the
+    // window but outside the band count too: the cube would be mostly rock or
+    // mostly air. The last two sit just outside the band, where the check of
+    // the band itself decides the refusal.
     for(Vec wrong: {Vec{},Vec{1e-3f,0,0},Vec{0,0,radius-4*Half*GroupSize},
-                    Vec{0,0,radius-1024.f},Vec{0,0,radius+1800.f}}) {
+                    Vec{0,0,radius-1024.f},Vec{0,0,radius+1800.f},
+                    -dir*(radius+MaxLand+1.f),-dir*(radius+MinLand-1.f)}) {
         bool rejected=false;
         try { (void)generate(DefaultSeed,0,nullptr,radius,wrong); }
         catch(const std::invalid_argument&) { rejected=true; }

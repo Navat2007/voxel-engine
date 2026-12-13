@@ -34,6 +34,17 @@ inline float OrbitHeight=Sea*1.94f, MaxAltitude=Sea*3.2f;
 inline bool fitsWindow(float radius,Vec centre) {
     return length(centre)+radius+MaxLand<Half*GroupSize;
 }
+// A window on a larger planet has to sit on the band of terrain heights: any
+// further off and most of the cube is solid rock or open air. The band is
+// asymmetric, from MinLand below the sea radius to MaxLand above it. The
+// centre is a float vector, so at a radius of 153 600 its height is only good
+// to a few hundredths: the band is widened by that much.
+inline bool centreOnTerrain(float radius,Vec centre) {
+    const double x=double(centre.x),y=double(centre.y),z=double(centre.z);
+    const double height=std::sqrt(x*x+y*y+z*z)-double(radius);
+    const double slack=double(radius)*3e-7;
+    return height>=MinLand-slack && height<=MaxLand+slack;
+}
 inline void setPlanet(float radius,Vec centre={0,0,0}) {
     Sea=radius; Limit=radius+280.f; SeaCells=int(radius*Density); PlanetCentre=centre;
     CentreCellX=std::llround(double(centre.x)*Density);
