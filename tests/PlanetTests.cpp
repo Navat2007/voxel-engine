@@ -346,7 +346,10 @@ static void bigPlanet() {
     const Vec centre=-dir*radius;
     // A planet that does not fit the cube is refused without a centre that
     // puts the window on its surface, whatever the centre is.
-    for(Vec wrong: {Vec{},Vec{1e-3f,0,0},Vec{0,0,radius-4*Half*GroupSize}}) {
+    // Offsets inside the window but outside the band of terrain heights count
+    // too: the cube would be mostly rock or mostly air.
+    for(Vec wrong: {Vec{},Vec{1e-3f,0,0},Vec{0,0,radius-4*Half*GroupSize},
+                    Vec{0,0,radius-1024.f},Vec{0,0,radius+1800.f}}) {
         bool rejected=false;
         try { (void)generate(DefaultSeed,0,nullptr,radius,wrong); }
         catch(const std::invalid_argument&) { rejected=true; }

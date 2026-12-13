@@ -235,9 +235,9 @@ uint32_t bakeChunk(Storage& out,Vec start,uint32_t seed,Lattice& lat,bool& adjac
 World generate(uint32_t seed,unsigned workers,GenerationStats* stats,float radius,Vec centre) {
     using Clock=std::chrono::steady_clock;
     // A planet that does not fit the cube needs a centre that puts the window
-    // on its surface. Without one the cube would sit inside the planet and the
-    // whole world would be solid rock; the tallest land still has to fit.
-    if(!fitsWindow(radius,centre) && std::abs(length(centre)-radius)>Half*GroupSize-MaxLand)
+    // on its surface. The window has to be centred on the band of terrain
+    // heights: any further off and most of the cube is solid rock or open air.
+    if(!fitsWindow(radius,centre) && std::abs(length(centre)-radius)>MaxLand-MinLand)
         throw std::invalid_argument("Planet does not fit the window: pass a centre on its surface");
     setPlanet(radius,centre);
     auto start=Clock::now();
