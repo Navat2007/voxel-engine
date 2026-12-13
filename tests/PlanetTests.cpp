@@ -187,6 +187,30 @@ static void ores(const World& w) {
     std::printf("ores: %.1f%% of the rock 6..24 units down, coal=%u iron=%u copper=%u crystal=%u\n",
                 share,coal,iron,copper,crystal);
 }
+static void surfaceGroups(const World& w) {
+    // A trim may cut three of five layers, never all of them. An empty group
+    // at the surface is a hole in the relief, and nothing else catches it:
+    // the storage stays valid, only the shape is wrong.
+    Random rng{419};
+    unsigned empty=0,checked=0,solidBase=0;
+    for(int i=0;i<4000;++i) {
+        Vec n=unit(rng.ball());
+        Material soil;
+        const float r=w.floorRadius(n,&soil);
+        if(soil==Air || water(soil)) continue;
+        // floorRadius reports the surface plus a clearance; take the point it
+        // actually inspected, otherwise the sample drifts into a neighbour.
+        const Vec p=n*(r-SurfaceClearance);
+        const int a=parent(voxel(p.x)),b=parent(voxel(p.y)),cc=parent(voxel(p.z));
+        unsigned solid=0;
+        for(int z=0;z<5;++z) for(int y=0;y<5;++y) for(int x=0;x<5;++x)
+            solid+=w.fineAt(5*a+x,5*b+y,5*cc+z)!=Air;
+        ++checked;
+        if(!solid) { ++empty; if(w.at(a,b,cc)!=Air) ++solidBase; }
+    }
+    std::printf("surface groups: %u checked, %u empty, %u of them have a ground base\n",checked,empty,solidBase);
+    CHECK(checked>1000 && empty==0);
+}
 static void survey(const World& w) {
     std::array<unsigned,BiomeCount> count{};
     Random points{917};
@@ -245,6 +269,7 @@ static uint64_t testPlanet(unsigned workers) {
     survey(w);
     caves(w);
     ores(w);
+    surfaceGroups(w);
     Random rng{529};
     // Caves may open air between the lowest land and sea level, but they
     // must not hollow a column out and must never leave water above it.

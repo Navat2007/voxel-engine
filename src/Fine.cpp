@@ -28,6 +28,14 @@ int family(int m) {
 }
 bool filled(int kind,int flags,int i,int trim) {
     int p[]={i%5-2,i/5%5-2,i/25-2};
+    // The trim shortens a flat top only: a group with exactly one side open to
+    // the air. A neighbour at another level stays joined, so it never counts
+    // as an open side and never gets cut.
+    if(trim && kind==0) {
+        int open=0,dir=0;
+        for(int k=0;k<6;++k) if(!(flags&(1<<k))) { ++open; dir=k; }
+        if(open==1 && p[dir/2]*(dir%2 ? -1 : 1)>2-trim) return false;
+    }
     if(kind>=3 && kind!=4) {
         // Petals have a thin radial profile, stems have a narrow central
         // core. Connect both to the matching face of every adjacent piece.
@@ -58,11 +66,7 @@ bool filled(int kind,int flags,int i,int trim) {
     }
     int sum=0,square=0;
     for(int k=0;k<6;++k) if(!(flags&(1<<k))) {
-        const int along=p[k/2]*(k%2 ? -1 : 1);
-        // The trim shortens the group along every open side, so a neighbour
-        // at another level meets it through a ramp instead of a step.
-        if(kind==0 && along>2-trim) return false;
-        const int d=std::max(0,along);
+        const int d=std::max(0,p[k/2]*(k%2 ? -1 : 1));
         sum+=d; square+=d*d;
     }
     if(kind==0) return sum<=2;
@@ -105,11 +109,9 @@ const Shape& World::shapeAt(int x,int y,int z,uint32_t raw) const {
     }
     if(kind!=4) for(int i=0;i<6;++i) {
         const auto& d=directions[i];
-        const uint32_t otherRaw=originalRaw(x+d[0],y+d[1],z+d[2]);
-        int other=family(decodeMaterial(otherRaw));
+        int other=family(original(x+d[0],y+d[1],z+d[2]));
         bool joined=kind>=3 ? other==3 || other==5 : other==kind;
-        // A neighbour at another level is a step: the shape ramps to it.
-        if(joined && decodeTrim(otherRaw)==decodeTrim(raw)) flags|=1<<i;
+        if(joined) flags|=1<<i;
     }
     return shapes()[(kind*64+flags)*SurfaceTrim+decodeTrim(raw)];
 }

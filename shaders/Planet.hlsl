@@ -195,11 +195,9 @@ uint shapeId(uint3 c,uint raw) {
     }
     [branch] if(kind!=4) {
         [loop] for(int i=0;i<6;i++) {
-            uint otherRaw=rawAt(c+axes[i]);
-            int other=family(decodeMaterial(otherRaw));
+            int other=family(originalAt(c+axes[i]));
             bool joined=kind>=3 ? (other==3 || other==5) : other==kind;
-            // A neighbour at another level is a step: the shape ramps to it.
-            if(joined && decodeTrim(otherRaw)==decodeTrim(raw)) flags|=1u<<i;
+            if(joined) flags|=1u<<i;
         }
     }
     return (kind*64+flags)*SURFACE_TRIM+decodeTrim(raw);
