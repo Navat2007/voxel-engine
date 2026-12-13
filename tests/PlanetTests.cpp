@@ -344,6 +344,14 @@ static void bigPlanet() {
         if(c.height>40.f && c.temperature>.1f && c.temperature<.6f) { dir=n; break; }
     }
     const Vec centre=-dir*radius;
+    // A planet that does not fit the cube is refused without a centre that
+    // puts the window on its surface, whatever the centre is.
+    for(Vec wrong: {Vec{},Vec{1e-3f,0,0},Vec{0,0,radius-4*Half*GroupSize}}) {
+        bool rejected=false;
+        try { (void)generate(DefaultSeed,0,nullptr,radius,wrong); }
+        catch(const std::invalid_argument&) { rejected=true; }
+        CHECK(rejected);
+    }
     // The horizon of a sphere this size at eye height has to fit the window.
     CHECK(std::sqrt(2.f*radius*EyeHeight)<Half*GroupSize);
     GenerationStats stats;
