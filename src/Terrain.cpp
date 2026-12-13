@@ -126,8 +126,11 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
                 const float depth=-f.distance;
                 if(band && depth>CaveStart && depth<CaveDepth && fixture(m)) {
                     const float cu=(x+.5f)*.25f, cv=(y+.5f)*.25f, cw=(z+.5f)*.25f;
+                    // Wet country is karst: the same noise carves wider
+                    // passages there, dry country keeps them narrow.
+                    const float wet=saturate(f.moisture*.5f+.5f);
                     // Deep enough below sea level the cave holds water.
-                    if(sample(cave,cu,cv,cw)<CaveRadius2)
+                    if(sample(cave,cu,cv,cw)<CaveRadius2*(.55f+.9f*wet))
                         m=level<-1.f && depth>CaveLakeDepth ? Lagoon : Air;
                 }
                 if(band && depth>OreDepth && fixture(m)) {
