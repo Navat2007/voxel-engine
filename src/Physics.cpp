@@ -79,7 +79,10 @@ bool Physics::place(Vec origin,Vec dir,Material m) {
         p=p+step;
     }
     if(!open || at(target)!=Air) return false;
-    return write(target,m);
+    if(!write(target,m)) return false;
+    // A block placed next to sleeping water has to wake it.
+    wakeAround(target);
+    return true;
 }
 
 void Physics::gust(Vec p,float radius,float impulse) {

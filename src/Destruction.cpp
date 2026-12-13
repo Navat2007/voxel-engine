@@ -129,7 +129,10 @@ Physics::Contact Physics::moveOne(Body& b,Cell delta,const CellSet& mobile) {
             for(auto original:b.cells) write(original.p,original.m);
             return supported ? Contact::Support : Contact::Obstacle;
         }
-        if(water(m)) displaced.push_back(m);
+        // Water a drop already represents travels with the drop, so only
+        // standing water is carried into a vacated cell; waking that cell
+        // then makes a particle of it instead of counting the water twice.
+        if(water(m) && !paintedSet.contains(q)) displaced.push_back(m);
     }
     for(auto part:b.cells) {
         Cell q=part.p+delta;

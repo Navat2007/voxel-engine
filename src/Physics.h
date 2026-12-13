@@ -2,6 +2,7 @@
 #include "World.h"
 #include <deque>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace planet {
@@ -32,6 +33,11 @@ inline constexpr float StepSeconds=1.f/30;
 inline constexpr float HalfFovTangent=.515f;
 enum class Tool { Dig, Pour, Gust, Chip, Blast, Build };
 
+// One particle of water. The model of the Desmos graph: a soft drop that
+// feels gravity, damping and the pressure of its neighbours.
+// Steps a body of water stays still before it stops being simulated.
+inline constexpr unsigned Rest=24;
+struct Drop { Vec p, v; float e{}; };
 struct Motion {
     unsigned loose{}, detached{}, landed{}, transfers{}, crushed{}, bent{};
     float peakBend{};
@@ -47,8 +53,12 @@ class Physics {
     struct Force { Vec origin; float radius,strength; };
     World& w;
     std::vector<Body> bodies;
-    std::deque<Cell> activeWater;
-    CellSet queued,transported;
+    // Active particles, the cells they occupy and the cells they painted.
+    std::vector<Drop> drops;
+    std::unordered_map<Cell,uint32_t,CellHash> dropIndex;
+    CellSet paintedSet;
+    std::vector<Cell> painted;
+    unsigned quiet{};
     std::vector<Spring> springs;
     struct Pose { int x,y,z; Material m; };
     std::vector<Pose> restore;
@@ -67,6 +77,7 @@ class Physics {
     Contact moveOne(Body& body,Cell delta,const CellSet& mobile);
     void moveBodies();
     void flow();
+    void paint();
     void selectGrass(Vec focus);
     void bendGrass(Vec eye);
     void clearRoots(Vec point,float radius,size_t firstBody);
@@ -93,10 +104,13 @@ public:
     void wind(bool enable) { windEnabled=enable; }
     bool wind() const { return windEnabled; }
     bool awake() const {
-        return !bodies.empty() || !activeWater.empty() || !forces.empty() || gustTime ||
+        return !bodies.empty() || (!drops.empty() && quiet<Rest) || !forces.empty() || gustTime ||
                (windEnabled && !springs.empty()) || motion.peakBend>.001f || !restore.empty();
     }
-    size_t liquidQueue() const { return activeWater.size(); }
+    const std::vector<Drop>& particles() const { return drops; }
+    // Every drop is integrated while any of them still moves: freezing single
+    // drops turns the water into a solid that stops levelling.
+    size_t liquidQueue() const { return quiet>=Rest ? 0 : drops.size(); }
     size_t falling() const { return bodies.size(); }
     void step(Vec eye);
 };
