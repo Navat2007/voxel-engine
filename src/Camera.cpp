@@ -24,7 +24,7 @@ float vista(const World& w,Vec n,float r,Vec dir,Biome type) {
     Vec right=cross(dir,n);
     float view=-std::abs(dot(dir,sunlight())+.32f)*2;
     int wet=0,trees=0,matching=0;
-    Vec eye=n*(r+lookoutHeight(type));
+    Vec eye=atRadius(n,double(r)+lookoutHeight(type));
     for(float side:{-.51f,0.f,.51f}) {
         Vec look=unit(dir+right*side);
         int clear=distanceToTree(w,eye,unit(look-n*.48f));
@@ -32,7 +32,7 @@ float vista(const World& w,Vec n,float r,Vec dir,Biome type) {
         if(clear<23) view-=8;
         if(type==Biome::Beach && clear<75) view-=5;
         for(float step:{34.f,74.f,115.f,167.f}) {
-            Vec q=unit(n*r+look*step);
+            Vec q=upAt(atRadius(n,double(r))+look*step);
             Material other;
             float h=w.floorRadius(q,&other);
             matching+=biome(other)==type;
@@ -41,7 +41,7 @@ float vista(const World& w,Vec n,float r,Vec dir,Biome type) {
             if(h>r+step*.28f) view-=3;
             if(wooded(type) || type==Biome::Savanna) {
                 for(float a:{15.f,24.f,36.f}) {
-                    Material m=w.at(q*(h+a));
+                    Material m=w.at(atRadius(q,double(h)+a));
                     if(m>=Bark && m<=Scarlet) { ++trees; break; }
                 }
             }
@@ -61,9 +61,13 @@ Camera::Camera(const World& world) {
     Random rng{world.seed+777};
     std::array<unsigned,BiomeCount> seen{};
     float best=-1e9f;
+    // A window on a larger planet takes its directions from the loaded cube,
+    // and it cannot demand daylight: the window may sit on the night side.
+    const bool whole=length(PlanetCentre)+Sea+MaxLand<Half*GroupSize;
     for(int i=0;i<24000;++i) {
-        Vec normal=unit(rng.ball());
-        float light=dot(normal,sunlight());
+        Vec normal=whole ? unit(rng.ball())
+                         : upAt(Vec{rng.range(-1,1),rng.range(-1,1),rng.range(-1,1)}*(Half*GroupSize));
+        float light=whole ? dot(normal,sunlight()) : .7f;
         if(light<.12f) continue;
         Material soil;
         float r=world.floorRadius(normal,&soil);
@@ -90,7 +94,7 @@ Camera::Camera(const World& world) {
 
         // Even a seed with very little grass gets a dry, unobstructed fallback.
         if(!fixture(soil)) continue;
-        Vec p=normal*(r+EyeHeight);
+        Vec p=atRadius(normal,double(r)+EyeHeight);
         if(world.at(p)!=Air) continue;
         if(best< -1e8f) { best=-1000; home=normal; bearing=x; }
         if((soil!=Turf && soil!=Meadow) || light<.43f || light>.94f) continue;
@@ -100,7 +104,7 @@ Camera::Camera(const World& world) {
         if(blocked) continue;
         float flowers=0,grass=0;
         for(int j=0;j<80;++j) {
-            Vec sample=normal*(r+2.6f)+x*rng.range(-14,14)+y*rng.range(-14,14);
+            Vec sample=atRadius(normal,double(r)+2.6f)+x*rng.range(-14,14)+y*rng.range(-14,14);
             auto m=world.at(sample);
             if(m>=Stem && m<=Poppy) ++flowers;
             if(herb(m)) ++grass;
@@ -113,7 +117,7 @@ Camera::Camera(const World& world) {
             int ahead=distanceToTree(world,p,dir);
             if(ahead<118 || distanceToTree(world,p,unit(dir-normal*.26f))<34) continue;
             Material foreground;
-            float nearHeight=world.floorRadius(unit(p+dir*18),&foreground);
+            float nearHeight=world.floorRadius(upAt(p+dir*18),&foreground);
             if(!grassland(foreground) || std::abs(nearHeight-r)>2.5f) continue;
             float score=std::min(flowers,5.f)*.31f-std::abs(light-.73f)*6;
             score+=std::min(grass,22.f)*.075f-std::abs(dot(dir,sunlight())+.22f)*3;
@@ -123,7 +127,7 @@ Camera::Camera(const World& world) {
             for(float side : {-.30f,0.f,.30f}) {
                 Vec look=unit(dir+right*side+normal*.18f);
                 if(distanceToTree(world,p,look)<105) score-=4;
-                float h=world.floorRadius(unit(p+(dir+right*side)*58));
+                float h=world.floorRadius(upAt(p+(dir+right*side)*58));
                 score-=.14f*std::abs(h-r+5);
             }
             float ridge=0;
@@ -137,11 +141,11 @@ Camera::Camera(const World& world) {
                         score+=m>=Bark && m<=Scarlet ? 4.5f : 1.f;
                     }
                     if(d<40) score-=3;
-                    float slope=world.floorRadius(unit(p+look*33))-r;
+                    float slope=world.floorRadius(upAt(p+look*33))-r;
                     score-=.3f*std::max(0.f,std::abs(slope)-3);
                 }
                 Material distant;
-                float high=world.floorRadius(unit(p+look*205),&distant);
+                float high=world.floorRadius(upAt(p+look*205),&distant);
                 ridge=std::max(ridge,high-r);
                 if(water(distant)) score+=.6f;
             }
@@ -219,8 +223,10 @@ void Camera::update(float seconds) {
 Frame Camera::frame(const World& world) const {
     // Remove terrain-induced shake from distant orbit.
     float base=height>=360 ? Sea : mix(world.floorRadius(n),Sea,smooth(105,360,height));
-    Vec p=n*(base+height);
-    for(int i=0;i<170*Density && world.fineAt(p)!=Air;++i) p=p+n*VoxelSize;
+    Vec p=atRadius(n,double(base)+height);
+    // Leave any solid group, not just a solid cell: a crown is full of air
+    // holes, and an eye inside one looks out through the leaves.
+    for(int i=0;i<170*Density && (world.fineAt(p)!=Air || solid(world.at(p)));++i) p=p+n*VoxelSize;
     float pitch=std::clamp(.108f+1.46279633f*smooth(16,221,height)+pitchOffset,-1.49f,1.57079633f);
     Vec front=unit(heading*std::cos(pitch)-n*std::sin(pitch));
     Vec right=unit(cross(heading,n));

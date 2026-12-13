@@ -33,7 +33,7 @@ void Physics::detach(const std::vector<Cell>& rim,float supportRadius) {
                 break;
             }
             size_t best=pending.size();
-            int low=INT_MAX;
+            int64_t low=INT64_MAX;
             for(Cell axis:Neighbours) {
                 Cell q=part.p+axis;
                 Material m=at(q);
@@ -57,7 +57,7 @@ void Physics::detach(const std::vector<Cell>& rim,float supportRadius) {
 }
 
 unsigned Physics::excavate(Vec point,float radius) {
-    if(!(radius>0 && radius<=18) || length(point)>Limit-radius) return 0;
+    if(!(radius>0 && radius<=18) || radial(point)>Limit-radius) return 0;
     restoreGrass();
     std::vector<Cell> rim;
     std::vector<Part> grains;
@@ -86,9 +86,9 @@ unsigned Physics::excavate(Vec point,float radius) {
         std::erase_if(body.cells,[&](Part v){ return at(v.p)!=v.m; });
     std::erase_if(bodies,[](const Body& b){ return b.cells.empty(); });
     size_t firstBody=bodies.size();
-    detach(rim,std::max(0.f,length(point)-radius-6*VoxelSize));
+    detach(rim,std::max(0.f,float(radial(point))-radius-6*VoxelSize));
     clearRoots(point,radius,firstBody);
-    Vec up=unit(point);
+    Vec up=upAt(point);
     // Keep narrow cuts open. A single cut voxel must never immediately grow back.
     grains.resize(std::min(grains.size(),removed.size()/10));
     for(auto g:grains) {
@@ -118,7 +118,7 @@ Physics::Contact Physics::moveOne(Body& b,Cell delta,const CellSet& mobile) {
             for(auto piece:b.cells) {
                 for(Cell d:Neighbours) {
                     Cell adjacent=piece.p+d;
-                    if(adjacent.energy()<piece.p.energy()-int(length(piece.p.center())*Density*.8f)
+                    if(adjacent.energy()<piece.p.energy()-int64_t(radial(piece.p.center())*Density*.8f)
                             && fixture(at(adjacent)) && !mobile.contains(adjacent)) {
                         supported=true;
                         break;
@@ -158,7 +158,7 @@ void Physics::moveBodies() {
     for(Body& b:bodies) {
         if(b.cells.empty()) continue;
         for(auto part:b.cells) mobile.erase(part.p);
-        Vec up=unit(b.cells.front().p.center());
+        Vec up=upAt(b.cells.front().p.center());
         b.velocity=b.velocity-up*(68*StepSeconds);
         // Integrate in world units, then traverse individual grid faces.
         Vec travel=b.velocity*(StepSeconds*Density);

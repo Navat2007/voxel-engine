@@ -23,8 +23,9 @@ struct alignas(16) Constants {
     Vec sun; float radius;
     float offset[2]; float time, cloud;
     float rain, snow, haze, reserved;
+    Vec centre; float centrePad;
 };
-static_assert(sizeof(Constants)==112);
+static_assert(sizeof(Constants)==128);
 ComPtr<ID3DBlob> compile(const fs::path& file,const char* entry,const char* target) {
     ComPtr<ID3DBlob> blob,errors;
     const auto side=std::to_string(Side),grid=std::to_string(Grid);
@@ -316,7 +317,7 @@ void Renderer::draw(Frame f,unsigned sample) {
     sample%=std::size(pattern);
     Constants data{f.eye,1.f/width,f.front,1.f/height,f.right,HalfFovTangent,f.up,1.f/(1+sample),
                    f.sun,Sea,{pattern[sample][0],pattern[sample][1]},clock,env.cloud,
-                   env.rain,env.snow,env.haze,0};
+                   env.rain,env.snow,env.haze,0,PlanetCentre,0};
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(ctx->Map(constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped),"Map camera");
     std::memcpy(mapped.pData,&data,sizeof(data));

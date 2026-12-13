@@ -101,10 +101,10 @@ void Physics::selectGrass(Vec centre) {
 }
 
 void Physics::bendGrass(Vec eye) {
-    Vec up=unit(eye);
+    Vec up=upAt(eye);
     float groundHeight=w.floorRadius(up);
-    float altitude=length(eye)-groundHeight;
-    Vec focus=up*groundHeight;
+    float altitude=float(radial(eye))-groundHeight;
+    Vec focus=atRadius(up,groundHeight);
     if((altitude>95 && !gustTime) || w.blades.empty()) {
         w.releasePoses(dirty);
         springs.clear();
@@ -125,7 +125,7 @@ void Physics::bendGrass(Vec eye) {
         auto& blade=w.blades[s.id];
         if(!fixture(w.at(blade.x,blade.y,blade.z))) continue;
         Vec base=blade.base();
-        Vec n=unit(base);
+        Vec n=upAt(base);
         Vec v=base-focus;
         float range=length(v);
         float envelope=1-smooth(PatchRadius-12,PatchRadius,range);

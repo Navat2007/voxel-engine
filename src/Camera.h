@@ -33,7 +33,7 @@ inline Weather weather(Sky mode,float seconds) {
 }
 struct Frame { Vec eye, front, right, up, sun; };
 enum class View { Orbit, Hills, Meadow };
-constexpr float EyeHeight=12.f, OrbitHeight=Sea*1.94f, MaxAltitude=Sea*3.2f;
+constexpr float EyeHeight=12.f;
 
 class Camera {
     struct Lookout { Vec normal,direction; float score=-1e9f; };

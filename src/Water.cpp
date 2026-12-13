@@ -8,7 +8,7 @@ inline bool open(Material m) { return m==Air || herb(m); }
 
 // Find connected water above a low spillway. A single column is insufficient
 // when the free surface is on the other side of a submerged obstruction.
-Cell pressureSource(const Physics& physics,Cell p,int outlet,const CellSet& moved) {
+Cell pressureSource(const Physics& physics,Cell p,int64_t outlet,const CellSet& moved) {
     constexpr int reach=9,width=reach*2+1;
     std::array<Cell,384> queue;
     std::array<bool,width*width*width> seen{};
@@ -40,7 +40,7 @@ void Physics::wakeAround(Cell p) {
 }
 
 unsigned Physics::pour(Vec point,float radius) {
-    if(!(radius>0 && radius<=12) || length(point)>Limit-radius) return 0;
+    if(!(radius>0 && radius<=12) || radial(point)>Limit-radius) return 0;
     restoreGrass();
     unsigned count=0;
     for(int z=voxel(point.z-radius);z<=voxel(point.z+radius);++z)
@@ -60,7 +60,7 @@ unsigned Physics::pour(Vec point,float radius) {
 
 unsigned Physics::rain(Vec centre,float radius,unsigned count) {
     if(!(radius>0 && radius<=200) || !count) return 0;
-    const Vec up=unit(centre);
+    const Vec up=upAt(centre);
     Random rng{w.seed^uint32_t(ticks)*2654435761u};
     unsigned placed=0;
     for(unsigned i=0;i<count;++i) {
@@ -100,8 +100,8 @@ void Physics::flow() {
         if(!water(at(p))) continue;
         if(transported.contains(p)) { wake(p); continue; }
         Cell source=p, dest=p;
-        int height=p.energy();
-        int best=height;
+        const int64_t height=p.energy();
+        int64_t best=height;
         int first=int(key(p.x,p.y,p.z,uint32_t(ticks))%6);
         Cell outlet=p;
         for(int j=0;j<6;++j) {
@@ -111,7 +111,7 @@ void Physics::flow() {
             if(q.energy()<best) { best=q.energy(); dest=q; }
         }
         if(outlet==p) continue;
-        const int radius=int(length(p.center())*Density);
+        const int radius=int(radial(p.center())*Density);
 
         // At a ledge the steepest route can cross two faces. At least one
         // face-connected path must be open, so a sealed corner cannot leak.

@@ -10,15 +10,55 @@ namespace planet {
 constexpr int GroupDensity=2;
 constexpr float GroupSize=1.f/GroupDensity, SurfaceClearance=.65f*GroupSize;
 constexpr int Side = 4096*GroupDensity, Half = Side / 2, ChunkSide = 32, Grid = Side / ChunkSide;
-constexpr float Sea = 1536.f, MinLand = -78.f, MaxLand = 152.f, Limit = Sea+280.f;
-static_assert(Limit*GroupDensity < Half && (Side & (Side-1)) == 0);
+constexpr float MinLand = -78.f, MaxLand = 152.f;
+static_assert((Side & (Side-1)) == 0);
 inline int groupIndex(float world) { return cell(world*GroupDensity); }
 inline Vec groupCentre(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*GroupSize; }
 constexpr int Sub=5, Density=GroupDensity*Sub, FineHalf=Half*Sub;
 constexpr float VoxelSize=1.f/Density;
-constexpr int SeaCells=int(Sea*Density);
 constexpr float DetailDistance=400.f;
 static_assert(Density==10 && FineHalf==20480);
+// The planet is a sphere of radius Sea around PlanetCentre, while the cube of
+// chunks stays centred on the local origin: a window anywhere on a large planet
+// is just a different centre. Radial arithmetic runs in double, because at a
+// radius of 153 600 float would quantise positions to 0,016 units and blur the
+// 0,1 voxel grid.
+inline Vec PlanetCentre{0,0,0};
+inline float Sea = 1536.f, Limit = Sea+280.f;
+inline int SeaCells = int(Sea*Density);
+// The same centre in fine cells, for the integer lattices of water and edits.
+inline int64_t CentreCellX=0, CentreCellY=0, CentreCellZ=0;
+// The camera envelope follows the planet while the planet fits the cube; a
+// window on a larger one keeps the camera inside the loaded region.
+inline float OrbitHeight=Sea*1.94f, MaxAltitude=Sea*3.2f;
+inline void setPlanet(float radius,Vec centre={0,0,0}) {
+    Sea=radius; Limit=radius+280.f; SeaCells=int(radius*Density); PlanetCentre=centre;
+    CentreCellX=std::llround(double(centre.x)*Density);
+    CentreCellY=std::llround(double(centre.y)*Density);
+    CentreCellZ=std::llround(double(centre.z)*Density);
+    const bool fits=length(centre)+radius+MaxLand<Half*GroupSize;
+    OrbitHeight=fits ? radius*1.94f : 900.f;
+    MaxAltitude=fits ? radius*3.2f : 1500.f;
+}
+inline double radial(Vec p) {
+    const double x=double(p.x)-double(PlanetCentre.x),y=double(p.y)-double(PlanetCentre.y),z=double(p.z)-double(PlanetCentre.z);
+    return std::sqrt(x*x+y*y+z*z);
+}
+inline Vec upAt(Vec p) {
+    const double x=double(p.x)-double(PlanetCentre.x),y=double(p.y)-double(PlanetCentre.y),z=double(p.z)-double(PlanetCentre.z);
+    const double r=std::sqrt(x*x+y*y+z*z);
+    return {float(x/r),float(y/r),float(z/r)};
+}
+inline Vec atRadius(Vec n,double r) {
+    return {float(double(PlanetCentre.x)+double(n.x)*r),float(double(PlanetCentre.y)+double(n.y)*r),float(double(PlanetCentre.z)+double(n.z)*r)};
+}
+// The point of the reference sphere in the direction of p. The climate field
+// lives there, independent of where the window sits.
+inline Vec project(Vec p) {
+    const double x=double(p.x)-double(PlanetCentre.x),y=double(p.y)-double(PlanetCentre.y),z=double(p.z)-double(PlanetCentre.z);
+    const double k=Sea/std::sqrt(x*x+y*y+z*z);
+    return {float(x*k),float(y*k),float(z*k)};
+}
 inline int voxel(float world) { return cell(world*Density); }
 inline Vec centreOf(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*VoxelSize; }
 // Floor division including negative grid coordinates.
@@ -76,7 +116,7 @@ struct Blade {
         Vec point(float t) const { return base+(up+bend*(.35f+.24f*t))*t; }
     };
     Path path() const {
-        Vec p=base(),n=unit(p);
+        Vec p=base(),n=upAt(p);
         auto h=key(x,y,z,739);
         Vec v{uniform(h)-.5f,uniform(hash(h))-.5f,uniform(hash(h+1))-.5f};
         return {p,n,(v-n*dot(n,v))*.62f};
@@ -183,7 +223,8 @@ struct GenerationStats {
     // Blocks kept writable for plants, measured before the final packing.
     size_t bricks{};
 };
-World generate(uint32_t seed,unsigned workers=0,GenerationStats* stats=nullptr);
+World generate(uint32_t seed,unsigned workers=0,GenerationStats* stats=nullptr,
+               float radius=1536.f,Vec centre={0,0,0});
 void scatterTrees(World& world,unsigned workers);
 void growPlants(World& world,unsigned workers);
 float noise(Vec p, uint32_t seed);

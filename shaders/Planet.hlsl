@@ -8,6 +8,7 @@ cbuffer Camera : register(b0) {
     float3 sun; float radius;
     float2 jitter; float time; float cloud;
     float rain; float snow; float haze; float reserved;
+    float3 centre; float centrePad;
 };
 Buffer<uint> chunks : register(t0);
 Buffer<uint> pages : register(t1);
@@ -23,6 +24,8 @@ Buffer<uint> links : register(t11);
 Buffer<uint> tiles : register(t12);
 Buffer<uint> patterns : register(t13);
 static const uint BankMask=(1u<<BANK_BITS)-1u;
+// The planet centre in fine cells, rounded the way the CPU lattice rounds it.
+float3 centreFine() { return floor(centre*float(DENSITY*SUB)+.5); }
 
 // CPU collects each modified word once, so threads cannot race on adjacent bytes.
 Buffer<uint2> edits : register(t6);
@@ -214,9 +217,10 @@ uint fineAt(uint3 f) {
     [branch] if(a>=128) return (tiles[links[address]*32+i/4]>>((i&3)*8))&255;
     uint m=decodeMaterial(a);
     [branch] if(m>=8 && m<=31) {
-        int3 s=int3(f)-SIDE/2*SUB;
-        int e=s.x*(s.x+1)+s.y*(s.y+1)+s.z*(s.z+1);
-        return e<SEA_CELLS*SEA_CELLS ? m : 0;
+        // Sixty-four bits on the CPU, so the shader compares in float: the
+        // boundary moves by less than a twentieth of a cell.
+        float3 s=float3(int3(f)-SIDE/2*SUB)-centreFine();
+        return dot(s,s)+s.x+s.y+s.z<float(SEA_CELLS)*float(SEA_CELLS) ? m : 0;
     }
     uint mask=patterns[shapeId(c,a)*4+(i>>5)];
     return (mask>>(i&31))&1 ? m : 0;
@@ -254,9 +258,8 @@ bool traverseGroup(uint3 c,uint node,uint addr,float3 start,float3 dir,float3 in
         uint m=0;
         [branch] if(custom) m=(tiles[tile+i/4]>>((i&3)*8))&255;
         else if(sea) {
-            int3 s=(int3(c)-SIDE/2)*SUB+q;
-            int energy=s.x*(s.x+1)+s.y*(s.y+1)+s.z*(s.z+1);
-            if(energy<SEA_CELLS*SEA_CELLS) m=node;
+            float3 s=float3((int3(c)-SIDE/2)*SUB+q)-centreFine();
+            if(dot(s,s)+s.x+s.y+s.z<float(SEA_CELLS)*float(SEA_CELLS)) m=node;
         } else if((bits[i>>5]>>(i&31))&1) m=node;
         if(m) {
             hit.material=m;
@@ -375,7 +378,8 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     uint raw=decodeMaterial(hit.material);
     bool liquid=raw>=8 && raw<=31;
     uint m=liquid ? 8 : (raw>=32 ? raw-21 : raw);
-    float3 n=normalize(pos);
+    const float3 posC=pos-centre;
+    float3 n=normalize(posC);
     // The surface is a staircase at the 0,5 group scale. Blending the face
     // normal toward the local up keeps a riser from shading much darker than
     // the tread next to it, which otherwise draws a lattice over every slope.
@@ -417,7 +421,7 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
     float grains=lerp(.89,1.10,noise)*lerp(.95,1.05,patch);
     if(m==12 && random3(hit.cell>>1)<.23) tint*=.40;
     if(m==27 || m==28) {
-        float band=sin(length(pos)*.47 + sin(dot(pos,float3(.064,.021,.037))));
+        float band=sin(length(posC)*.47 + sin(dot(pos,float3(.064,.021,.037))));
         tint*=1+band*(m==28 ? .055 : .09);
     }
     // Rain darkens the ground it lands on.
@@ -443,9 +447,9 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
         // The shell the sky draws also shades the ground: a cloud between this
         // point and the sun dims the direct light under it.
         const float shell=radius+150.;
-        const float sb=dot(pos,soft), sc=dot(pos,pos)-shell*shell;
+        const float sb=dot(posC,soft), sc=dot(posC,posC)-shell*shell;
         const float sdisc=sb*sb-sc;
-        if(sdisc>0. && cloud>.01) visible*=1.-.7*cloudAt(pos+soft*(-sb+sqrt(sdisc)));
+        if(sdisc>0. && cloud>.01) visible*=1.-.7*cloudAt(posC+soft*(-sb+sqrt(sdisc)));
     }
     float ao=1;
     if(distance<185) ao=lerp(ambientVisibility(hit,pos),1,smoothstep(85,185,distance));
@@ -505,25 +509,43 @@ float3 shade(Hit hit,float3 pos,float3 dir,float distance,float nearGround) {
 float4 traceScene(float4 pixel,bool coverage) {
     float2 uv=(pixel.xy+jitter)*float2(invWidth,invHeight)*2-1;
     float3 dir=normalize(front+tanHalfFov*(uv.x*right*invHeight/invWidth-uv.y*up));
-    float closest=-dot(eye,dir);
-    float3 offset=eye+dir*max(closest,0);
+    // Everything radial is measured from the planet centre, which on a large
+    // planet lies far outside the cube of chunks around the camera.
+    const float3 eyeC=eye-centre;
+    float closest=-dot(eyeC,dir);
+    float3 offset=eyeC+dir*max(closest,0);
     float impact=length(offset);
-    float nearGround=1-smoothstep(radius+160,radius+450,length(eye));
+    float nearGround=1-smoothstep(radius+160,radius+450,length(eyeC));
     float3 color;
-    float3 closestPoint=eye+dir*closest;
+    float3 closestPoint=eyeC+dir*closest;
     float delta=OUTER_RADIUS*OUTER_RADIUS-dot(closestPoint,closestPoint);
     Hit hit=(Hit)0;
     float start=0;
     [branch] if(delta>0) {
         float halfChord=sqrt(delta);
         start=max(0,closest-halfChord);
-        hit=castRay(eye+dir*start,dir,closest+halfChord-start,768*DENSITY);
+        float limit=closest+halfChord-start;
+        // The loaded window is a cube, and on a large planet it sits deep
+        // inside the shell: clip the ray to it as well, or the walk leaves the
+        // chunks at once and every pixel turns into sky.
+        const float3 boxStart=(eye+dir*start)*DENSITY+SIDE*.5;
+        const float3 inv=1./dir;
+        const float3 boxLo=float3(0.,0.,0.), boxHi=float3(float(SIDE),float(SIDE),float(SIDE));
+        const float3 tA=(boxLo-boxStart)*inv, tB=(boxHi-boxStart)*inv;
+        const float3 tLo=min(tA,tB), tHi=max(tA,tB);
+        const float enter=max(max(tLo.x,tLo.y),max(tLo.z,0));
+        const float leave=min(min(tHi.x,tHi.y),tHi.z);
+        if(leave>enter) {
+            start+=enter/DENSITY;
+            limit=min(limit-enter/DENSITY,(leave-enter)/DENSITY);
+        } else limit=0;
+        if(limit>0) hit=castRay(eye+dir*start,dir,limit,768*DENSITY);
     }
     if(coverage) {
         bool expected=impact<radius-3;
         return float4(expected && hit.material==0,expected,0,1);
     }
-    if(hit.material==0) color=sky(eye,dir,nearGround,impact);
+    if(hit.material==0) color=sky(eyeC,dir,nearGround,impact);
     else {
         float dist=start+hit.distance;
         color=shade(hit,eye+dir*dist,dir,dist,nearGround);
@@ -532,11 +554,11 @@ float4 traceScene(float4 pixel,bool coverage) {
     // noise lookup per pixel is enough and the cost stays flat.
     const float tScene=hit.material ? start+hit.distance : 1.e9;
     const float Rc=radius+150.;
-    const float bq=dot(eye,dir), cq=dot(eye,eye)-Rc*Rc, disc=bq*bq-cq;
+    const float bq=dot(eyeC,dir), cq=dot(eyeC,eyeC)-Rc*Rc, disc=bq*bq-cq;
     const float tCloud=-bq+sqrt(max(disc,0.));
     if(disc>0. && tCloud<tScene && cloud>.01) {
-        const float cover=cloudAt(eye+dir*tCloud);
-        const float lit=smoothstep(-.24,.28,dot(normalize(eye),sun));
+        const float cover=cloudAt(eyeC+dir*tCloud);
+        const float lit=smoothstep(-.24,.28,dot(normalize(eyeC),sun));
         const float3 tone=lerp(float3(.26,.29,.34),float3(1.22,1.19,1.15),saturate(lit*(1.-cloud*.55)));
         color=lerp(color,tone,cover*.85);
     }

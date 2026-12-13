@@ -140,8 +140,8 @@ static void dayCycle() {
     }
     std::puts("day cycle: noon matches the reference sun, midnight is opposite, every point gets day and night");
 }
-// Solid ground within thirty-two degrees of straight down. The generator
-// promises at least thirty-one, so the cone is wider than its worst step.
+// Solid ground within thirty-two degrees of straight down. The generator's
+// worst step is 30,8 degrees, so the cone is wider than anything it plants.
 static bool fernSupported(const World& w,Vec p) {
     const Vec up=unit(p);
     const int gx=groupIndex(p.x),gy=groupIndex(p.y),gz=groupIndex(p.z);
@@ -180,11 +180,11 @@ static void caves(const World& w) {
                 // Soil and climate walls stop at twelve units: below that the
                 // rock is bare, ore veins aside.
                 if(m!=Rock && !(m>=Coal && m<=Crystal)) worst=std::max(worst,depth);
-            } else if(m==Fern && depth>4.f) {
+            } else if(m==Fern && depth>0.f) {
                 // A fern stands on ground within thirty degrees of straight
                 // down. Searching the neighbours instead of replaying the
                 // generator's rule keeps the check independent: a fern that
-                // took root on a wall fails here. Above four units the same
+                // took root on a wall fails here. Above the surface the same
                 // material belongs to a grass blade, which has no floor.
                 ++fern;
                 CHECK(fernSupported(w,p));
@@ -223,18 +223,18 @@ static void fernAudit(const World& w) {
         Material soil;
         const float r=w.floorRadius(n,&soil);
         if(soil==Air || water(soil)) continue;
-        // Below the soil layer the only source of Fern is the cave floor:
-        // blades of that material root on podzol, silt and humus above it.
+        // Under the surface the only source of Fern is the cave floor: blades
+        // of that material grow upward from the soil and stay above it.
         const float top=Sea+climate(n*Sea,w.seed).height;
         for(float d=1.f;d<=24.f;d+=.5f) {
             const Vec p=n*(r-d);
-            if(w.at(p)!=Fern || top-length(p)<=4.f) continue;
+            if(w.at(p)!=Fern || top-radial(p)<=0.f) continue;
             ++ferns;
             if(!fernSupported(w,p)) ++unsupported;
         }
     }
-    std::printf("ferns: %u checked in 12000 columns, %u without support\n",ferns,unsupported);
-    CHECK(ferns>200 && unsupported==0);
+    std::printf("ferns: %u checked, %u without support\n",ferns,unsupported);
+    CHECK(ferns>250 && unsupported==0);
 }
 static void ores(const World& w) {
     // Veins live below the surface skin, and a vein never mixes two metals.
@@ -330,6 +330,62 @@ static void survey(const World& w) {
         CHECK(count[i]>0);
     }
     std::puts("");
+}
+static void bigPlanet() {
+    // The same cube of chunks on a planet a hundred times larger. The window
+    // sits on the surface, so the memory stays what it was and the horizon
+    // from eye height is two kilometres away.
+    const float radius=153600.f;
+    Random pick{311};
+    Vec dir=sunlight();
+    for(int i=0;i<4000;++i) {
+        Vec n=unit(pick.ball());
+        const Climate c=climate(n*radius,DefaultSeed);
+        if(c.height>40.f && c.temperature>.1f && c.temperature<.6f) { dir=n; break; }
+    }
+    const Vec centre=-dir*radius;
+    // The horizon of a sphere this size at eye height has to fit the window.
+    CHECK(std::sqrt(2.f*radius*EyeHeight)<Half*GroupSize);
+    GenerationStats stats;
+    auto w=generate(DefaultSeed,0,&stats,radius,centre);
+    std::printf("big planet: radius=%g, %zu pages, %zu bricks, %u trees %u flowers %zu blades, %.1f MiB, %zu blocks writable\n",
+                radius,w.pages.size(),size_t(w.staticCount),w.treeCount,w.flowerCount,w.blades.size(),
+                w.bytes()/1048576.,stats.bricks);
+    CHECK(w.treeCount>100 && w.flowerCount>100 && !w.blades.empty());
+    CHECK(w.bytes()>600u*1048576u && w.bytes()<3000u*1048576u);
+    // The origin of the window lies on the surface, and so does a point two
+    // kilometres to the side: the window has to reach the horizon.
+    Material soil;
+    const Vec up=upAt(Vec{});
+    w.floorRadius(up,&soil);
+    CHECK(soil!=Air && !water(soil));
+    w.floorRadius(upAt(tangent(up)*1900.f),&soil);
+    CHECK(soil!=Air);
+    // Caves, ores and ferns exist under the window as they do under a planet.
+    Random rng{4242};
+    unsigned air=0,solid=0,lake=0,fern=0,ore=0;
+    for(int i=0;i<4000;++i) {
+        const Vec q=Vec{rng.range(-1,1),rng.range(-1,1),rng.range(-1,1)}*(Half*GroupSize);
+        const Vec n=upAt(q);
+        Material floor;
+        const float r=w.floorRadius(n,&floor);
+        if(floor==Air || water(floor)) continue;
+        for(float d=1.f;d<=24.f;d+=.5f) {
+            const Material m=w.at(atRadius(n,double(r)-d));
+            if(m==Air) ++air;
+            else if(water(m)) ++lake;
+            else if(m==Fern) ++fern;
+            else if(m>=Coal && m<=Crystal) ++ore;
+            else if(ground(m)) ++solid;
+        }
+    }
+    std::printf("big planet: %u air, %u solid, %u lake, %u fern, %u ore cells under the window\n",air,solid,lake,fern,ore);
+    CHECK(air>0 && solid>0 && fern>0 && ore>0);
+    // The same world from a different number of threads.
+    const auto hash=w.fingerprint();
+    auto again=generate(DefaultSeed,2,&stats,radius,centre);
+    CHECK(again.fingerprint()==hash);
+    setPlanet(1536.f);
 }
 static uint64_t testPlanet(unsigned workers) {
     using namespace std::chrono;
@@ -453,6 +509,7 @@ int main() {
         auto a=testPlanet(1);
         CHECK(testPlanet(0)==a);
         CHECK(elevation({0,0,Sea},DefaultSeed)!=elevation({0,0,Sea},DefaultSeed+1));
+        bigPlanet();
         std::puts("PASS");
         return 0;
     } catch (const std::exception& e) { std::fprintf(stderr,"FAIL: %s\n", e.what()); return 1; }

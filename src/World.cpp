@@ -135,10 +135,28 @@ void World::releasePoses(Changes& dirty) {
 }
 
 float World::floorRadius(Vec n,Material* surface) const {
-    // Sample the live grid including edits. Skip empty chunks and bricks without
-    // stepping past the nearest boundary on any axis.
-    for (float r=Limit*GroupDensity; r>=(Sea+MinLand-24)*GroupDensity;) {
-        Vec p=n*r;
+    // The ray leaves the planet centre along n. Walk the part of it that lies
+    // both inside the cube of chunks and inside the shell where ground can
+    // exist, from the outer end inward. Sample the live grid including edits
+    // and skip empty chunks and bricks without stepping past the nearest
+    // boundary on any axis.
+    const Vec centre=PlanetCentre*GroupDensity;
+    float inner=0.f,outer=1e9f;
+    for(int a=0;a<3;++a) {
+        const float d=a==0?n.x:a==1?n.y:n.z, o=a==0?centre.x:a==1?centre.y:centre.z;
+        if(std::abs(d)<1e-7f) {
+            if(std::abs(o)>=Half) { if(surface) *surface=Air; return Sea; }
+            continue;
+        }
+        const float a0=(-Half-o)/d, a1=(Half-o)/d;
+        inner=std::max(inner,std::min(a0,a1));
+        outer=std::min(outer,std::max(a0,a1));
+    }
+    // The walk covers the shell where ground can exist, clipped to the cube.
+    const float top=std::min(outer,Limit*GroupDensity);
+    const float bottom=std::max(inner,(Sea+MinLand-24)*GroupDensity);
+    for (float r=top; r>=bottom;) {
+        const Vec p=atRadius(n,double(r)*GroupSize)*GroupDensity;
         int x=cell(p.x)+Half,y=cell(p.y)+Half,z=cell(p.z)+Half;
         Address a(x,y,z);
         auto value=chunks[a.chunk];
@@ -157,11 +175,11 @@ float World::floorRadius(Vec n,Material* surface) const {
             return r*GroupSize+SurfaceClearance;
         }
         if(!mask) { r-=.5f; continue; }
-        auto crossAt=[mask](int c,float d) {
+        auto crossAt=[mask](int c,float d,float o) {
             if(std::abs(d)<1.e-7f) return -1.f;
-            return float((c & ~mask)+(d<0 ? mask+1 : 0)-Half)/d;
+            return float((c & ~mask)+(d<0 ? mask+1 : 0)-Half-o)/d;
         };
-        float boundary=std::max({crossAt(x,n.x),crossAt(y,n.y),crossAt(z,n.z)});
+        float boundary=std::max({crossAt(x,n.x,centre.x),crossAt(y,n.y,centre.y),crossAt(z,n.z,centre.z)});
         r-=std::max(.5f,std::floor((r-boundary)*2)*.5f);
     }
     if(surface) *surface=Air;

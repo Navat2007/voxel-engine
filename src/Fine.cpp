@@ -11,7 +11,10 @@ int offset(int x,int y,int z) {
     return (x+FineHalf)%Sub + Sub*((y+FineHalf)%Sub + Sub*((z+FineHalf)%Sub));
 }
 bool underSea(int x,int y,int z) {
-    return x*(x+1)+y*(y+1)+z*(z+1)<SeaCells*SeaCells;
+    // Squared radius around the planet centre in fine cells, minus 3/4. The
+    // offset keeps the lattice exact on a planet a hundred times larger.
+    const int64_t dx=int64_t(x)-CentreCellX, dy=int64_t(y)-CentreCellY, dz=int64_t(z)-CentreCellZ;
+    return dx*(dx+1)+dy*(dy+1)+dz*(dz+1)<int64_t(SeaCells)*SeaCells;
 }
 bool contains(const Shape& shape,int i) {
     return (shape[i>>5]>>(i&31))&1;

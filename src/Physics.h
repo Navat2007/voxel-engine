@@ -16,8 +16,12 @@ struct Cell {
         return unsigned(x+FineHalf)<2*FineHalf && unsigned(y+FineHalf)<2*FineHalf &&
                unsigned(z+FineHalf)<2*FineHalf;
     }
-    // Squared radius in cell units, minus 3/4, exact on the integer lattice.
-    int energy() const { return x*(x+1)+y*(y+1)+z*(z+1); }
+    // Squared radius around the planet centre in cell units, minus 3/4, exact
+    // on the integer lattice. Sixty-four bits: a large planet overflows 32.
+    int64_t energy() const {
+        const int64_t dx=int64_t(x)-CentreCellX, dy=int64_t(y)-CentreCellY, dz=int64_t(z)-CentreCellZ;
+        return dx*(dx+1)+dy*(dy+1)+dz*(dz+1);
+    }
 };
 struct CellHash {
     size_t operator()(Cell c) const { return key(c.x,c.y,c.z,0); }

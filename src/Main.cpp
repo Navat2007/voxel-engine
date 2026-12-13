@@ -24,7 +24,7 @@ struct Options {
     UINT width=1920,height=1080;
     bool benchmark=false,physics=false,sequence=false,biomes=false,flight=false;
     View start=View::Meadow;
-    float timeOfDay=.5f;
+    float timeOfDay=.5f, radius=1536.f;
     Sky sky=Sky::Auto;
 };
 uint32_t parseNumber(const std::wstring& text) {
@@ -43,6 +43,7 @@ Options parse(int count,wchar_t** args) {
             return args[i];
         };
         if(arg==L"--seed") o.seed=parseNumber(value());
+        else if(arg==L"--radius") o.radius=float(parseNumber(value()));
         else if(arg==L"--surface") o.start=View::Meadow;
         else if(arg==L"--orbit") o.start=View::Orbit;
         else if(arg==L"--capture" || arg==L"--benchmark" || arg==L"--physics" ||
@@ -69,7 +70,7 @@ Options parse(int count,wchar_t** args) {
             for(int k=0;k<int(Sky::Count);++k) if(name==SkyIds[k]) found=k;
             if(found<0) throw std::invalid_argument("Weather: auto clear cloudy rain snow fog");
             o.sky=Sky(found);
-        } else throw std::invalid_argument("Options: --seed N --surface --orbit --capture DIR --benchmark DIR --physics DIR --sequence DIR --biomes DIR --flight DIR --size WIDTHxHEIGHT --time HOURS --weather NAME");
+        } else throw std::invalid_argument("Options: --seed N --radius N --surface --orbit --capture DIR --benchmark DIR --physics DIR --sequence DIR --biomes DIR --flight DIR --size WIDTHxHEIGHT --time HOURS --weather NAME");
     }
     return o;
 }
@@ -270,7 +271,7 @@ void run(HWND window,Renderer& renderer,Controls& input,World& world) {
         Frame frame=input.camera.frame(world);
         // Precipitation must not fall inside a cave: one CPU ray upward tells
         // whether the camera has a roof.
-        if(physics.pick(frame.eye,unit(frame.eye),true)) { sky.rain=0; sky.snow=0; }
+        if(physics.pick(frame.eye,upAt(frame.eye),true)) { sky.rain=0; sky.snow=0; }
         renderer.environment(sky,weatherClock);
         physics.wind(input.wind);
         if(!input.paused) {
@@ -409,7 +410,10 @@ int app(const Options& options) {
     if(!GetModuleFileName(nullptr,file,DWORD(std::size(file)))) throw std::runtime_error("Executable path");
     auto start=Clock::now();
     GenerationStats timing;
-    auto world=generate(options.seed,0,&timing);
+    // A planet that fits the cube keeps its centre at the origin; a larger one
+    // puts the window on its surface, under the reference sun.
+    const bool fits=options.radius+MaxLand<Half*GroupSize;
+    auto world=generate(options.seed,0,&timing,options.radius,fits ? Vec{} : -sunlight()*options.radius);
     double elapsed=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
     Camera camera(world);
     camera.preset(options.start,true);

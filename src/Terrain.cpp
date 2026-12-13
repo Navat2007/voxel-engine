@@ -33,9 +33,9 @@ struct Lattice {
             for(int x=0;x<=4;x+=2) {
                 if(x || !reuseLeft) {
                     Vec p=start+Vec{float(x*8),float(y*8),float(z*8)}*GroupSize;
-                    float r=length(p);
-                    auto c=climate(p*(Sea/r),seed);
-                    f[z][y][x]={r-Sea-c.height,c.temperature,c.moisture,c.exposure,c.valley};
+                    const double r=radial(p);
+                    auto c=climate(project(p),seed);
+                    f[z][y][x]={float(r-Sea-c.height),c.temperature,c.moisture,c.exposure,c.valley};
                 }
                 low=std::min(low,f[z][y][x].distance);
                 high=std::max(high,f[z][y][x].distance);
@@ -90,7 +90,7 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
     // Trilinear interpolation cannot overshoot the corner extrema.
     if(high < -CaveDepth) return Rock;
     const Vec centre=start+Vec{4,4,4}*GroupSize;
-    const float h=length(centre)-Sea;
+    const float h=float(radial(centre)-Sea);
     if(low>0 && h>8*GroupSize) return Air;
     if(low>0 && h< -9*GroupSize) return Ocean;
 
@@ -132,7 +132,7 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
             for(int x=0;x<8;++x) {
                 Field f=blend(left,right,(x+.5f)*.125f);
                 float px=start.x+(x+.5f)*GroupSize;
-                const float level=std::sqrt(px*px+py*py+pz*pz)-Sea;
+                const float level=float(radial(Vec{px,py,pz})-Sea);
                 const float depth=-f.distance;
                 Material m=terrain(f,level);
                 if(depth>4.f && depth<CaveDepth && m==Rock) m=wallMaterial(f,depth);
@@ -168,7 +168,7 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
     // axis alone put ferns on walls up to 55 degrees off the local vertical.
     // Every axis that leans more than a third of the way down takes part.
     {
-        const Vec up=unit(start+Vec{4,4,4}*GroupSize);
+        const Vec up=upAt(start+Vec{4,4,4}*GroupSize);
         int step[3];
         for(int a=0;a<3;++a) {
             const float lean=a==0 ? up.x : a==1 ? up.y : up.z;
@@ -211,7 +211,7 @@ uint32_t bakeBrick(Storage& out,const Lattice& lat,int i,int j,int k,Vec start,u
 }
 
 uint32_t bakeChunk(Storage& out,Vec start,uint32_t seed,Lattice& lat,bool& adjacent) {
-    float h=length(start+Vec{16,16,16}*GroupSize)-Sea;
+    float h=float(radial(start+Vec{16,16,16}*GroupSize)-Sea);
     if(h>MaxLand+28*GroupSize || h<MinLand-28*GroupSize-4-CaveDepth) {
         adjacent=false;
         return h>0 ? Air : Rock;
@@ -232,8 +232,9 @@ uint32_t bakeChunk(Storage& out,Vec start,uint32_t seed,Lattice& lat,bool& adjac
 }
 } // namespace
 
-World generate(uint32_t seed,unsigned workers,GenerationStats* stats) {
+World generate(uint32_t seed,unsigned workers,GenerationStats* stats,float radius,Vec centre) {
     using Clock=std::chrono::steady_clock;
+    setPlanet(radius,centre);
     auto start=Clock::now();
     World world;
     world.seed=seed;

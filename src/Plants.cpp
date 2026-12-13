@@ -35,7 +35,9 @@ struct Forest {
     std::vector<Bin> bins;
     std::vector<int> active;
     explicit Forest(World& w):world(w),lookup(w.chunks.size(),-1) {}
-    static int region(float c) { return (cell(c)+Half)/ChunkSide; }
+    // A window on a large planet puts trees right at the edge of the cube, so
+    // a crown reaches past it. Keep the bin inside the grid.
+    static int region(float c) { return std::clamp((cell(c)+Half)/ChunkSide,0,Grid-1); }
     Material at(Vec p) const {
         Material m=world.at(p);
         if(m!=Air) return m;
@@ -217,13 +219,24 @@ void scatterTrees(World& world,unsigned workers) {
     Random rng{world.seed+983};
     // Sample area uniformly. Keep a separate stream per candidate so changing
     // a tree's crown does not relocate every subsequent tree on the planet.
-    for(int i=0;i<72500;++i) {
-        Vec n=unit(rng.ball());
+    // A window on a larger planet cannot draw directions from the whole sphere,
+    // because every one of them would miss: there they come from the loaded
+    // cube, and the count follows the area so the density stays the same.
+    const bool whole=length(PlanetCentre)+Sea+MaxLand<Half*GroupSize;
+    const double area=whole ? 4*3.14159265358979*double(Sea)*Sea
+                            : double(2*Half*GroupSize)*double(2*Half*GroupSize);
+    const int count=int(72500.0*area/(4*3.14159265358979*1536.0*1536.0));
+    // Sixty-four bits: seventy thousand samples times fifty-one thousand
+    // overflows a thirty-two bit int and silently drops the forest tail.
+    const int forestFrom=int(int64_t(count)*51000/72500);
+    for(int i=0;i<count;++i) {
+        Vec n=whole ? unit(rng.ball())
+                    : upAt(Vec{rng.range(-1,1),rng.range(-1,1),rng.range(-1,1)}*(Half*GroupSize));
         Material floor;
         float r=world.floorRadius(n,&floor)-SurfaceClearance;
         if(!grassland(floor) && floor!=Dune && floor!=Snow) continue;
-        if(i>=51000 && floor!=Podzol && floor!=Humus && floor!=Turf) continue;
-        Vec root=n*r;
+        if(i>=forestFrom && floor!=Podzol && floor!=Humus && floor!=Turf) continue;
+        Vec root=atRadius(n,double(r));
         if(w.at(root+n*5)!=Air) continue;
         Random plant{hash(world.seed+uint32_t(i)*137u)};
         float forest=smooth(-.52f,.40f,noise(root/113,world.seed+42));
@@ -305,7 +318,7 @@ struct Shoot {
 void grass(World& w,const Shoot& shoot) {
     Vec p=groupCentre(shoot.x,shoot.y,shoot.z);
     uint32_t h=key(shoot.x,shoot.y,shoot.z,w.seed);
-    Vec n=unit(p);
+    Vec n=upAt(p);
     // A neighbouring blade or petal may already occupy this cell.
     if(w.at(p+n*(1.12f*GroupSize))!=Air) return;
     float patch=shoot.patch;
@@ -353,7 +366,7 @@ void findShoots(const World& w,int slice,std::vector<Shoot>& shoots) {
                 uint32_t density=(soil==Meadow || soil==Silt) ? 4 : (soil==Moss || soil==Steppe ? 1 : 2);
                 if((h&7)>=density) continue;
                 Vec p=groupCentre(x,y,z);
-                if(w.at(p+unit(p)*(1.12f*GroupSize))==Air)
+                if(w.at(p+upAt(p)*(1.12f*GroupSize))==Air)
                     shoots.push_back({int16_t(x),int16_t(y),int16_t(z),soil,noise(p/15,w.seed+341)});
             }
         }
