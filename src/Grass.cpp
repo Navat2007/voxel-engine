@@ -15,11 +15,11 @@ struct Section {
 template<class Visit>
 void nearBlades(const World& world,Vec centre,float radius,Visit visit) {
     if(world.firstBlade.empty()) return;
-    auto bin=[](float v) { return std::clamp((groupIndex(v)+Half)/ChunkSide,0,Grid-1); };
-    for(int z=bin(centre.z-radius);z<=bin(centre.z+radius);++z)
-    for(int y=bin(centre.y-radius);y<=bin(centre.y+radius);++y)
-    for(int x=bin(centre.x-radius);x<=bin(centre.x+radius);++x) {
-        size_t id=x+Grid*(y+Grid*z);
+    auto chunk=[](float v) { return std::clamp(groupIndex(v)>>5,WindowX,WindowX+Grid-1); };
+    for(int z=chunk(centre.z-radius);z<=chunk(centre.z+radius);++z)
+    for(int y=chunk(centre.y-radius);y<=chunk(centre.y+radius);++y)
+    for(int x=chunk(centre.x-radius);x<=chunk(centre.x+radius);++x) {
+        size_t id=chunkSlot(x,y,z);
         for(uint32_t i=world.firstBlade[id];i<world.firstBlade[id+1];++i) {
             Vec v=world.blades[i].base()-centre;
             if(dot(v,v)<=radius*radius) visit(i);

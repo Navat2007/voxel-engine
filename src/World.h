@@ -18,6 +18,29 @@ constexpr int Sub=5, Density=GroupDensity*Sub, FineHalf=Half*Sub;
 constexpr float VoxelSize=1.f/Density;
 constexpr float DetailDistance=400.f;
 static_assert(Density==10 && FineHalf==20480);
+// The window's lowest chunk coordinate on each axis. A chunk slot is addressed
+// by its world chunk coordinate modulo Grid, so the window can move without
+// moving the cube of chunks; the shift by Grid/2 keeps a window centred on the
+// origin in the slots it always had.
+inline int WindowX=-Grid/2, WindowY=-Grid/2, WindowZ=-Grid/2;
+inline int chunkSlot(int cx,int cy,int cz) {
+    return ((cx+Grid/2)&(Grid-1))+Grid*(((cy+Grid/2)&(Grid-1))+Grid*((cz+Grid/2)&(Grid-1)));
+}
+// The world chunk coordinate a slot holds on one axis.
+inline int slotChunk(int slot,int window) {
+    return window+((slot-Grid/2-window)%Grid+Grid)%Grid;
+}
+inline bool insideWindow(int x,int y,int z) {
+    return ((uint32_t(x)-uint32_t(WindowX*ChunkSide))|(uint32_t(y)-uint32_t(WindowY*ChunkSide))|
+            (uint32_t(z)-uint32_t(WindowZ*ChunkSide)))<uint32_t(Side);
+}
+// The fine bound is not a power of two, so the three axes are compared one
+// by one: a single masked sum would pass cells that are outside on one axis.
+inline bool insideFineWindow(int x,int y,int z) {
+    return uint32_t(x-WindowX*ChunkSide*Sub)<uint32_t(2*FineHalf) &&
+           uint32_t(y-WindowY*ChunkSide*Sub)<uint32_t(2*FineHalf) &&
+           uint32_t(z-WindowZ*ChunkSide*Sub)<uint32_t(2*FineHalf);
+}
 // The planet is a sphere of radius Sea around PlanetCentre, while the cube of
 // chunks stays centred on the local origin: a window anywhere on a large planet
 // is just a different centre. Radial arithmetic runs in double, because at a
@@ -47,6 +70,7 @@ inline bool centreOnTerrain(float radius,Vec centre) {
 }
 inline void setPlanet(float radius,Vec centre={0,0,0}) {
     Sea=radius; Limit=radius+280.f; SeaCells=int(radius*Density); PlanetCentre=centre;
+    WindowX=WindowY=WindowZ=-Grid/2;
     CentreCellX=std::llround(double(centre.x)*Density);
     CentreCellY=std::llround(double(centre.y)*Density);
     CentreCellZ=std::llround(double(centre.z)*Density);
@@ -76,7 +100,7 @@ inline Vec project(Vec p) {
 inline int voxel(float world) { return cell(world*Density); }
 inline Vec centreOf(int x,int y,int z) { return Vec{x+.5f,y+.5f,z+.5f}*VoxelSize; }
 // Floor division including negative grid coordinates.
-inline int parent(int i) { return (i+FineHalf)/Sub-Half; }
+inline int parent(int i) { return (i-((i%Sub)+Sub)%Sub)/Sub; }
 constexpr uint32_t DefaultSeed = 3407;
 constexpr uint32_t GeneratorVersion = 6;
 enum Material : uint8_t {

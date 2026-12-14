@@ -12,10 +12,7 @@ struct Cell {
     Cell operator+(Cell b) const { return {x+b.x,y+b.y,z+b.z}; }
     Cell operator-(Cell b) const { return {x-b.x,y-b.y,z-b.z}; }
     bool operator==(const Cell&) const=default;
-    bool valid() const {
-        return unsigned(x+FineHalf)<2*FineHalf && unsigned(y+FineHalf)<2*FineHalf &&
-               unsigned(z+FineHalf)<2*FineHalf;
-    }
+    bool valid() const { return insideFineWindow(x,y,z); }
     // Squared radius around the planet centre in cell units, minus 3/4, exact
     // on the integer lattice. Sixty-four bits: a large planet overflows 32.
     int64_t energy() const {

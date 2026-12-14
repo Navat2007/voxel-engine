@@ -4,11 +4,10 @@ namespace planet {
 namespace {
 constexpr int directions[][3]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
 bool insideFine(int x,int y,int z) {
-    return unsigned(x+FineHalf)<2*FineHalf && unsigned(y+FineHalf)<2*FineHalf &&
-           unsigned(z+FineHalf)<2*FineHalf;
+    return insideFineWindow(x,y,z);
 }
 int offset(int x,int y,int z) {
-    return (x+FineHalf)%Sub + Sub*((y+FineHalf)%Sub + Sub*((z+FineHalf)%Sub));
+    return ((x%Sub)+Sub)%Sub + Sub*(((y%Sub)+Sub)%Sub + Sub*(((z%Sub)+Sub)%Sub));
 }
 bool underSea(int x,int y,int z) {
     // Squared radius around the planet centre in fine cells, minus 3/4. The

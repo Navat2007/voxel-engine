@@ -36,13 +36,13 @@ struct Forest {
     std::vector<int> active;
     explicit Forest(World& w):world(w),lookup(w.chunks.size(),-1) {}
     // A window on a large planet puts trees right at the edge of the cube, so
-    // a crown reaches past it. Keep the bin inside the grid.
-    static int region(float c) { return std::clamp((cell(c)+Half)/ChunkSide,0,Grid-1); }
+    // a crown reaches past it. Keep the chunk inside the window.
+    static int chunkOf(float c) { return std::clamp(cell(c)>>5,WindowX,WindowX+Grid-1); }
     Material at(Vec p) const {
         Material m=world.at(p);
         if(m!=Air) return m;
         p=p*GroupDensity;
-        int index=lookup[region(p.x)+Grid*(region(p.y)+Grid*region(p.z))];
+        int index=lookup[chunkSlot(chunkOf(p.x),chunkOf(p.y),chunkOf(p.z))];
         if(index<0) return Air;
         auto& bin=bins[index];
         for(auto id:bin.stamps) {
@@ -56,7 +56,7 @@ struct Forest {
         // until all workers have stopped using pointers into the packed array.
         uint32_t chunk=world.chunks[id];
         if(chunk<Link && chunk!=Air) return;
-        int ox=id%Grid*32-Half,oy=id/Grid%Grid*32-Half,oz=id/(Grid*Grid)*32-Half;
+        int ox=slotChunk(id%Grid,WindowX)*32,oy=slotChunk(id/Grid%Grid,WindowY)*32,oz=slotChunk(id/(Grid*Grid),WindowZ)*32;
         std::array<Brick,64> scratch{};
         std::array<Brick*,64> dst{};
         uint64_t original=0;
@@ -117,10 +117,10 @@ void mass(Forest& w,Vec p,Vec up,float r,float aspect,Material m) {
     r*=GroupDensity;
     uint32_t index=uint32_t(w.shapes.size());
     w.shapes.push_back({p,up,r,1.f/(aspect*aspect)-1,m});
-    for(int z=Forest::region(p.z-r);z<=Forest::region(p.z+r);z++)
-    for(int y=Forest::region(p.y-r);y<=Forest::region(p.y+r);y++)
-    for(int x=Forest::region(p.x-r);x<=Forest::region(p.x+r);x++) {
-        int id=x+Grid*(y+Grid*z);
+    for(int z=Forest::chunkOf(p.z-r);z<=Forest::chunkOf(p.z+r);z++)
+    for(int y=Forest::chunkOf(p.y-r);y<=Forest::chunkOf(p.y+r);y++)
+    for(int x=Forest::chunkOf(p.x-r);x<=Forest::chunkOf(p.x+r);x++) {
+        int id=chunkSlot(x,y,z);
         if(w.lookup[id]<0) {
             w.lookup[id]=int(w.bins.size());
             w.bins.emplace_back();
@@ -353,7 +353,7 @@ void findShoots(const World& w,int slice,std::vector<Shoot>& shoots) {
     for(int id=slice*Grid*Grid;id<(slice+1)*Grid*Grid;++id) {
         const auto top=w.chunks[id];
         if(top<Link) continue;
-        const int ox=id%Grid*32-Half,oy=id/Grid%Grid*32-Half,oz=id/(Grid*Grid)*32-Half;
+        const int ox=slotChunk(id%Grid,WindowX)*32,oy=slotChunk(id/Grid%Grid,WindowY)*32,oz=slotChunk(id/(Grid*Grid),WindowZ)*32;
         for(int b=0;b<64;b++) {
             const auto leaf=w.pages[top-Link].ref[b];
             if(leaf<Link || leaf>=Packed) continue;
@@ -381,7 +381,7 @@ void growPlants(World& w,unsigned workers) {
     w.blades.reserve(candidates);
     size_t next=0;
     for(auto& batch:shoots) for(const auto& shoot:batch) {
-        size_t id=(shoot.x+Half)/32+Grid*((shoot.y+Half)/32+Grid*((shoot.z+Half)/32));
+        size_t id=chunkSlot(shoot.x>>5,shoot.y>>5,shoot.z>>5);
         while(next<=id) w.firstBlade[next++]=uint32_t(w.blades.size());
         grass(w,shoot);
     }

@@ -8,18 +8,16 @@ constexpr int index(int x,int y,int z,int mask,int stride) {
 }
 struct Address {
     int chunk, page, voxel;
+    // World group coordinates: the slot is the chunk coordinate modulo Grid.
     Address(int x,int y,int z)
-        : chunk(index(x >> 5,y >> 5,z >> 5,Grid-1,Grid)),
+        : chunk(chunkSlot(x >> 5,y >> 5,z >> 5)),
           page(index(x >> 3,y >> 3,z >> 3,3,4)), voxel(index(x,y,z,7,8)) {}
 };
-bool inside(int x,int y,int z) {
-    return ((uint32_t(x)+Half) | (uint32_t(y)+Half) | (uint32_t(z)+Half)) < Side;
-}
 } // namespace
 
 World::Node World::readGroup(int x,int y,int z) const {
-    if (!inside(x,y,z)) return {Air,0};
-    Address a(x+Half,y+Half,z+Half);
+    if (!insideWindow(x,y,z)) return {Air,0};
+    Address a(x,y,z);
     uint32_t c=chunks[a.chunk];
     if(c<Link) return {c,0};
     uint32_t b=pages[c-Link].ref[a.page];
@@ -62,7 +60,7 @@ uint32_t World::word(uint32_t k) const {
 }
 
 bool World::set(int x,int y,int z, Material m,Changes* dirty,bool temporary) {
-    if (m >= Count || !inside(x,y,z)) return false;
+    if (m >= Count || !insideWindow(x,y,z)) return false;
     auto node=readGroup(x,y,z);
     if(node.material>=Split || node.material==m) return false;
     auto index=writable(x,y,z,dirty,temporary);
@@ -73,8 +71,8 @@ bool World::set(int x,int y,int z, Material m,Changes* dirty,bool temporary) {
 // Plants write one cell at a time into air, which is the hottest path of
 // generation. Reading the cell and then writing it walks the hierarchy twice.
 bool World::grow(int x,int y,int z,Material m) {
-    if(m>=Count || !inside(x,y,z)) return false;
-    Address a(x+Half,y+Half,z+Half);
+    if(m>=Count || !insideWindow(x,y,z)) return false;
+    Address a(x,y,z);
     uint32_t c=chunks[a.chunk];
     uint32_t ref=c<Link ? c : pages[c-Link].ref[a.page];
     uint32_t raw;
@@ -90,7 +88,7 @@ bool World::grow(int x,int y,int z,Material m) {
 }
 
 uint32_t World::writable(int x,int y,int z,Changes* dirty,bool temporary) {
-    Address a(x+Half,y+Half,z+Half);
+    Address a(x,y,z);
     auto& c = chunks[a.chunk];
     if (c < Link) {
         pages.emplace_back().ref.fill(c);
@@ -141,14 +139,15 @@ float World::floorRadius(Vec n,Material* surface) const {
     // and skip empty chunks and bricks without stepping past the nearest
     // boundary on any axis.
     const Vec centre=PlanetCentre*GroupDensity;
+    const float low[3]={float(WindowX*ChunkSide),float(WindowY*ChunkSide),float(WindowZ*ChunkSide)};
     float inner=0.f,outer=1e9f;
     for(int a=0;a<3;++a) {
         const float d=a==0?n.x:a==1?n.y:n.z, o=a==0?centre.x:a==1?centre.y:centre.z;
         if(std::abs(d)<1e-7f) {
-            if(std::abs(o)>=Half) { if(surface) *surface=Air; return Sea; }
+            if(o<low[a] || o>=low[a]+Side) { if(surface) *surface=Air; return Sea; }
             continue;
         }
-        const float a0=(-Half-o)/d, a1=(Half-o)/d;
+        const float a0=(low[a]-o)/d, a1=(low[a]+Side-o)/d;
         inner=std::max(inner,std::min(a0,a1));
         outer=std::min(outer,std::max(a0,a1));
     }
@@ -157,7 +156,7 @@ float World::floorRadius(Vec n,Material* surface) const {
     const float bottom=std::max(inner,(Sea+MinLand-24)*GroupDensity);
     for (float r=top; r>=bottom;) {
         const Vec p=atRadius(n,double(r)*GroupSize)*GroupDensity;
-        int x=cell(p.x)+Half,y=cell(p.y)+Half,z=cell(p.z)+Half;
+        int x=cell(p.x),y=cell(p.y),z=cell(p.z);
         Address a(x,y,z);
         auto value=chunks[a.chunk];
         int mask=31;
@@ -177,7 +176,7 @@ float World::floorRadius(Vec n,Material* surface) const {
         if(!mask) { r-=.5f; continue; }
         auto crossAt=[mask](int c,float d,float o) {
             if(std::abs(d)<1.e-7f) return -1.f;
-            return float((c & ~mask)+(d<0 ? mask+1 : 0)-Half-o)/d;
+            return float((c & ~mask)+(d<0 ? mask+1 : 0)-o)/d;
         };
         float boundary=std::max({crossAt(x,n.x,centre.x),crossAt(y,n.y,centre.y),crossAt(z,n.z,centre.z)});
         r-=std::max(.5f,std::floor((r-boundary)*2)*.5f);
@@ -210,12 +209,12 @@ std::vector<Interest> interests(std::span<const Vec> positions, int range) {
     std::vector<uint32_t> active;
     unsigned client=0;
     for (auto p : positions) {
-        auto toChunk=[](float v) { return cell((v*GroupDensity+Half)/ChunkSide); };
+        auto toChunk=[](float v) { return cell(v*GroupDensity)>>5; };
         const int cx=toChunk(p.x),cy=toChunk(p.y),cz=toChunk(p.z);
-        for (int z=std::max(0,cz-range); z<=std::min(Grid-1,cz+range); ++z)
-        for (int y=std::max(0,cy-range); y<=std::min(Grid-1,cy+range); ++y)
-        for (int x=std::max(0,cx-range); x<=std::min(Grid-1,cx+range); ++x) {
-            uint32_t id=uint32_t(x+Grid*(y+Grid*z));
+        for (int z=std::max(WindowZ,cz-range); z<=std::min(WindowZ+Grid-1,cz+range); ++z)
+        for (int y=std::max(WindowY,cy-range); y<=std::min(WindowY+Grid-1,cy+range); ++y)
+        for (int x=std::max(WindowX,cx-range); x<=std::min(WindowX+Grid-1,cx+range); ++x) {
+            uint32_t id=uint32_t(chunkSlot(x,y,z));
             if (!bits[id]) active.push_back(id);
             bits[id] |= uint8_t(1u << client);
         }

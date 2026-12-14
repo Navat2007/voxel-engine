@@ -249,8 +249,8 @@ World generate(uint32_t seed,unsigned workers,GenerationStats* stats,float radiu
         for(int y=0;y<Grid;y++) {
             bool adjacent=false;
             for(int x=0;x<Grid;x++) {
-                const Vec origin{float(x*32-Half),float(y*32-Half),float(z*32-Half)};
-                world.chunks[x+Grid*(y+Grid*z)]=bakeChunk(slices[z],origin*GroupSize,seed,lat,adjacent);
+                const Vec origin{float((WindowX+x)*32),float((WindowY+y)*32),float((WindowZ+z)*32)};
+                world.chunks[chunkSlot(WindowX+x,WindowY+y,WindowZ+z)]=bakeChunk(slices[z],origin*GroupSize,seed,lat,adjacent);
             }
         }
     });
@@ -269,8 +269,10 @@ World generate(uint32_t seed,unsigned workers,GenerationStats* stats,float radiu
             else if(v>=Link) v+=uint32_t(world.bricks.size());
         }
         world.atlas.insert(world.atlas.end(),s.atlas.begin(),s.atlas.end());
-        for(int i=z*Grid*Grid;i<(z+1)*Grid*Grid;++i)
-            if(world.chunks[i]>=Link) world.chunks[i]+=uint32_t(world.pages.size());
+        for(int y=0;y<Grid;++y) for(int x=0;x<Grid;++x) {
+            auto& c=world.chunks[chunkSlot(WindowX+x,WindowY+y,WindowZ+z)];
+            if(c>=Link) c+=uint32_t(world.pages.size());
+        }
         world.pages.insert(world.pages.end(),s.pages.begin(),s.pages.end());
         world.bricks.insert(world.bricks.end(),s.bricks.begin(),s.bricks.end());
         s={};
